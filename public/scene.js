@@ -1,0 +1,85 @@
+// The 3D view of the lot. It shows the map only; scripts run in Roblox.
+import * as THREE from './vendor/three.module.min.js';
+import { OrbitControls } from './vendor/OrbitControls.js';
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const geo = {};
+function wedge(corner) {
+  // Roblox wedges slope up toward +Z; a corner wedge peaks at +X, -Z.
+  const v = corner ? [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, -.5, .5], [-.5, -.5, .5], [.5, .5, -.5]] : [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, -.5, .5], [-.5, -.5, .5], [-.5, .5, .5], [.5, .5, .5]];
+  const f = corner ? [[0, 1, 2], [0, 2, 3], [0, 4, 1], [1, 4, 2], [2, 4, 3], [3, 4, 0]] : [[0, 1, 2], [0, 2, 3], [3, 2, 5], [3, 5, 4], [0, 4, 5], [0, 5, 1], [0, 3, 4], [1, 5, 2]];
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f.flatMap((t) => t.flatMap((i) => v[i])), 3)); g.computeVertexNormals(); return g;
+}
+function shape(kind) {
+  return geo[kind] ??= kind === 'Ball' ? new THREE.SphereGeometry(.5, 24, 16) : kind === 'Cylinder' ? new THREE.CylinderGeometry(.5, .5, 1, 28).rotateZ(Math.PI / 2) : kind === 'Wedge' ? wedge(false) : kind === 'CornerWedge' ? wedge(true) : new THREE.BoxGeometry(1, 1, 1);
+}
+const kindOf = (p) => (p.c === 'WedgePart' ? 'Wedge' : p.c === 'CornerWedgePart' ? 'CornerWedge' : p.s === 'Ball' || p.s === 'Cylinder' ? p.s : 'Block');
+const LOOK = { Neon: 'neon', ForceField: 'glass', Glass: 'glass', Metal: 'metal', DiamondPlate: 'metal', Foil: 'metal', CorrodedMetal: 'metal', Ice: 'glass' };
+
+export class World {
+  constructor(canvas, onPick) {
+    this.canvas = canvas; this.onPick = onPick; this.known = new Set(); this.meshes = []; this.falling = [];
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(42, 1, .5, 6000);
+    this.controls = new OrbitControls(this.camera, canvas); this.controls.maxPolarAngle = Math.PI * .52; this.controls.enableDamping = !still; this.controls.maxDistance = 2500;
+    this.controls.addEventListener('change', () => this.draw());
+    this.sky = new THREE.HemisphereLight('#dff1fb', '#8aa07a', 1.7); this.sun = new THREE.DirectionalLight('#fff3d6', 2.3); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -.0006; this.sun.shadow.normalBias = .12;
+    this.scene.add(this.sky, this.sun, this.sun.target);
+    this.mats = { plain: () => new THREE.MeshStandardMaterial({ roughness: .85 }), metal: () => new THREE.MeshStandardMaterial({ roughness: .42, metalness: .35 }), neon: () => new THREE.MeshBasicMaterial(), glass: () => new THREE.MeshStandardMaterial({ roughness: .15 }) };
+    new ResizeObserver(() => this.resize()).observe(canvas.parentElement); this.resize();
+    let down = null; canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) this.pick(e); });
+  }
+  resize() { const w = this.canvas.parentElement.clientWidth, h = this.canvas.parentElement.clientHeight; if (!w || h < 80) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.draw(); }
+  draw() { if (this.queued) return; this.queued = true; requestAnimationFrame((t) => { this.queued = false; this.frame(t); }); }
+  frame(now) {
+    let more = this.controls.update();
+    if (this.falling.length) {
+      const m = new THREE.Matrix4();
+      this.falling = this.falling.filter((f) => {
+        const k = Math.min(1, Math.max(0, (now - f.t0) / 420)), y = (1 - k * k) * f.h; m.copy(f.m); m.elements[13] += y; f.mesh.setMatrixAt(f.i, m); f.mesh.instanceMatrix.needsUpdate = true; return k < 1;
+      });
+      more = true;
+    }
+    this.renderer.render(this.scene, this.camera); if (more) this.draw();
+  }
+  mood(l) {
+    const t = l.ClockTime ?? 14, day = Math.max(0, Math.sin(((t - 6) / 12) * Math.PI)), warm = day > 0 && day < .45;
+    const top = new THREE.Color(day === 0 ? '#22305a' : '#bfe2f5').lerp(new THREE.Color('#f6c79b'), warm ? .55 : 0);
+    this.scene.background = top; this.sky.intensity = .75 + day * 1; this.sun.intensity = day === 0 ? .7 : 1 + day * 1.4; this.sun.color.set(day === 0 ? '#a9bdf0' : warm ? '#ffd09a' : '#fff3d6');
+    return top;
+  }
+  show(parts, lighting, fresh) {
+    for (const m of this.meshes) { this.scene.remove(m); m.material.dispose(); m.dispose(); } this.meshes = []; this.falling = [];
+    const sky = this.mood(lighting || {}), groups = new Map(), box = new THREE.Box3(), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+    for (const p of parts) { if (p.t >= 1) continue; const look = LOOK[p.m] || 'plain', key = `${kindOf(p)}|${look}|${p.t ? p.t.toFixed(2) : 0}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(p); }
+    const added = []; const now = performance.now();
+    for (const [key, list] of groups) {
+      const [kind, look, t] = key.split('|'), mat = this.mats[look](), mesh = new THREE.InstancedMesh(shape(kind), mat, list.length);
+      const alpha = 1 - t; if (alpha < 1 || look === 'glass') { mat.transparent = true; mat.opacity = Math.max(.12, alpha * (look === 'glass' && alpha === 1 ? .75 : 1)); mat.depthWrite = false; }
+      mesh.castShadow = look !== 'neon' && alpha > .6; mesh.receiveShadow = look !== 'neon'; mesh.userData = list;
+      list.forEach((p, i) => {
+        e.set(...(p.r || [0, 0, 0]).map(THREE.MathUtils.degToRad), 'YXZ'); q.setFromEuler(e);
+        const z = p.s === 'Ball' ? Array(3).fill(Math.min(...p.z)) : p.s === 'Cylinder' ? [p.z[0], Math.min(p.z[1], p.z[2]), Math.min(p.z[1], p.z[2])] : p.z;
+        M.compose(p3.set(...p.p), q, s3.set(...z)); mesh.setMatrixAt(i, M); mesh.setColorAt(i, new THREE.Color(p.k));
+        const big = Math.max(...p.z); if (big < 300) { const k = new THREE.Vector3().setScalar(big * .5); box.expandByPoint(p3.clone().add(k)); box.expandByPoint(p3.clone().sub(k)); }
+        if (!fresh && !still && !this.known.has(p.id)) added.push({ mesh, i, m: M.clone(), y: p.p[1] });
+      });
+      mesh.frustumCulled = false; this.scene.add(mesh); this.meshes.push(mesh);
+    }
+    added.sort((a, b) => a.y - b.y); const gap = Math.min(22, 900 / (added.length || 1));
+    added.forEach((a, n) => { a.t0 = now + n * gap; a.h = 46; const m = a.m.clone(); m.elements[13] += a.h; a.mesh.setMatrixAt(a.i, m); this.falling.push(a); });
+    this.known = new Set(parts.map((p) => p.id));
+    if (box.isEmpty()) box.expandByPoint(new THREE.Vector3());
+    const ball = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(45, ball.radius * .8) * Math.max(1, .95 / this.camera.aspect);
+    this.scene.fog = new THREE.Fog(sky, r * 6, r * 16);
+    this.sun.position.copy(ball.center).add(new THREE.Vector3(.55, 1, .35).multiplyScalar(r * 2)); this.sun.target.position.copy(ball.center); const c = this.sun.shadow.camera; Object.assign(c, { left: -r * 1.2, right: r * 1.2, top: r * 1.2, bottom: -r * 1.2, near: 1, far: r * 5 }); c.updateProjectionMatrix();
+    if (fresh || Math.abs(r - (this.r || 0)) > (this.r || 1) * .3) { const aim = ball.center; this.controls.target.copy(aim); this.camera.position.copy(aim).add(new THREE.Vector3(.85, .72, 1.1).multiplyScalar(r * 1.75)); this.r = r; this.camera.far = Math.max(6000, r * 30); this.camera.updateProjectionMatrix(); }
+    this.draw();
+  }
+  pick(ev) {
+    const b = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1), this.camera);
+    const hit = ray.intersectObjects(this.meshes)[0]; this.onPick(hit ? hit.object.userData[hit.instanceId] : null);
+  }
+}

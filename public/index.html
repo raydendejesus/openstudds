@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tinkerlot</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="app" data-pane="chat">
+  <section class="side" aria-label="Chat">
+    <header class="top">
+      <img src="/icon.svg" alt="" width="30" height="30">
+      <button id="gamesBtn" class="game-name" aria-haspopup="menu" aria-expanded="false"><span id="gameName">Tinkerlot</span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="settingsBtn" class="quiet">Settings</button>
+      <div id="gamesMenu" class="menu" role="menu" hidden></div>
+    </header>
+    <div id="chat" class="chat" tabindex="0" aria-label="Messages"></div>
+    <form id="composer" class="composer">
+      <label for="prompt" class="sr">Describe your game or a change</label>
+      <textarea id="prompt" rows="3" placeholder="Describe your game or a change"></textarea>
+      <div class="row"><span id="meter" class="meter"></span><button type="button" id="stopBtn" class="secondary" hidden>Stop</button><button id="sendBtn" class="primary">Build</button></div>
+    </form>
+  </section>
+  <section class="stage" aria-label="Game">
+    <canvas id="world" aria-label="3D view of the map. Drag to turn, scroll to zoom."></canvas>
+    <div class="bar">
+      <div class="tabs" role="tablist">
+        <button role="tab" class="chat-tab" data-pane="chat" aria-selected="false">Chat</button>
+        <button role="tab" data-pane="world" aria-selected="true">World</button>
+        <button role="tab" data-pane="scripts" aria-selected="false">Scripts</button>
+      </div>
+      <div class="actions"><button id="undoBtn" class="secondary">Undo</button><a id="fileBtn" class="secondary" download>Download</a><button id="publishBtn" class="primary">Publish</button></div>
+    </div>
+    <div id="picked" class="picked" hidden></div>
+    <button id="problemsBtn" class="problems" hidden></button>
+    <div id="nogl" class="nogl" hidden>This browser cannot show the 3D view. Building, downloading and publishing still work.</div>
+    <div id="scripts" class="scripts" hidden><nav id="scriptList" aria-label="Scripts"></nav><div class="editor"><div class="editor-top"><span id="scriptPath"></span><button id="saveScript" class="secondary" disabled>Save script</button></div><textarea id="scriptText" spellcheck="false" aria-label="Script text"></textarea></div></div>
+  </section>
+</main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http';
+import { spawn } from 'node:child_process'; import { once } from 'node:events';
+import { checkLuau } from '../lib/luau.js';
+import { newProject, runAction } from '../lib/project.js';
+import { toRbxlx, rotationMatrix, attributesToBase64 } from '../lib/rbxlx.js';
+import { placeIdFrom } from '../lib/roblox.js';
+import { startMock, SCRIPT_GOOD } from './mock.js';
+
+test('script checker accepts good Luau', () => {
+  for (const s of ['local x: number = 1 x += 2', 'for i, v in {1,2} do if v > 1 then continue end end', 'local s = `a {1 + 1} b {"c"}`', 'type T = {[string]: number?} export type U<T...> = (T...) -> ()', 'local a = if x then 1 elseif y then 2 else 3', 'local f = function<T>(a: T, ...: number): (T, number) return a, 1 end', 'a.b["c"]:d"x".e = 1', 'const A = 5', 'continue = 5', 'return', 'repeat local z = 1 until z == 1', 'local t = {1; 2, a = 3, ["b"] = 4,}', '--[==[ x ]] ]==] print("ok")', 'local n = 0xFF_FF + 1e-5 + .5 // 2', 'x = y :: any', '@native function f() end', 'local v: Array<Array<number>>= {}'])
+    assert.equal(checkLuau(s), null, `${s} -> ${JSON.stringify(checkLuau(s))}`);
+});
+test('script checker finds mistakes and the right line', () => {
+  for (const [s, line] of [['local x = = 3', 1], ['if a then\nb()', 2], ['\nlocal s = "abc\n', 2], ['x++', 1], ['if a != b then end', 1], ['break', 1], ['foo', 1], ['f(1,\n2', 2], ['return 1\nprint(2)', 2], ['a, b', 1], ['for i = 1 do end', 1], ['local t = {1 2}', 1], ['function f() return ... end', 1]])
+    assert.equal(checkLuau(s)?.line, line, `${s} -> ${JSON.stringify(checkLuau(s))}`);
+});
+test('rotation follows Roblox order, and links give place IDs', () => {
+  const close = (a, b) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 1e-9)); close(rotationMatrix([0, 90, 0]), [0, 0, 1, 0, 1, 0, -1, 0, 0]); close(rotationMatrix([90, 0, 0]), [1, 0, 0, 0, 0, -1, 0, 1, 0]);
+  assert.equal(placeIdFrom('https://www.roblox.com/games/123456/My-Game'), '123456'); assert.equal(placeIdFrom('https://www.roblox.com/de/games/123456/x'), '123456'); assert.equal(placeIdFrom('https://create.roblox.com/dashboard/creations/experiences/999999/places/111111/configure'), '111111'); assert.equal(placeIdFrom('12345678'), '12345678');
+  assert.throws(() => placeIdFrom('https://create.roblox.com/dashboard/creations/experiences/999999/overview'), /place ID/); assert.throws(() => placeIdFrom('hello'));
+  assert.equal(Buffer.from(attributesToBase64({ A: true }), 'base64').toString('hex'), '01000000010000004' + '10301');
+});
+test('odd input from an AI is refused or repaired, never crashes', () => {
+  const g = newProject(); const bad = (n, a, re) => assert.throws(() => runAction(g, n, a), re);
+  bad('write_script', { path: 'Nowhere/X', source: 'x()' }, /must start with/); bad('add_instance', { path: 'Workspace/A', class: '__proto__' }, /not a class/); bad('constructor', {}, /no tool/); bad('add_parts', { parent: 'Workspace' }, /parts/); bad('add_instance', { path: 'Workspace/A', class: 'Part', properties: '{oops' }, /JSON/);
+  assert.match(runAction(g, 'add_parts', { parent: 'Workspace', parts: [null, { name: 'ok', size: [1, 'x', 1] }, { name: 'huge', repeat: { count: [1e6, 1, 1], step: [1, 0, 0] } }] }), /Added 0 parts.*Problems/s);
+  runAction(g, 'add_instance', { path: 'StarterGui/Hud/L', class: 'TextLabel', properties: { Text: '<&">\u0001', Attributes: { n: 1 }, Tags: ['a', 'b'] } }); assert.equal(g.tree['StarterGui/Hud'].class, 'ScreenGui');
+  const x = toRbxlx(g); assert.ok(x.includes('&lt;&amp;&quot;&gt;') && !x.includes('\u0001'));
+});
+
+async function app(env) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')), port = 20000 + Math.floor(Math.random() * 20000);
+  const p = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, TINKERLOT_HOME: home, TINKERLOT_NO_OPEN: '1', PORT: String(port), ...env }, stdio: ['ignore', 'pipe', 'inherit'] }); await once(p.stdout, 'data');
+  const origin = `http://localhost:${port}`; const call = async (m, u, b) => { const r = await fetch(origin + '/api' + u, { method: m, headers: { 'x-tinkerlot': '1', 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  const buildGame = async (id, text) => { assert.equal((await call('POST', `/games/${id}/build`, { text })).status, 200); const r = await fetch(`${origin}/api/games/${id}/events`); const t = await r.text(); return t.split('\n\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5))); };
+  return { call, buildGame, origin, port, home, stop: () => { p.kill(); fs.rmSync(home, { recursive: true, force: true }); } };
+}
+test('build, fix its own mistake, sign in, publish', async () => {
+  const mock = await startMock(), a = await app({ TINKERLOT_ANTHROPIC_URL: mock.url, TINKERLOT_ROBLOX_URL: mock.url });
+  try {
+    let r = await a.call('POST', '/settings/ai/check', { provider: 'anthropic', key: 'wrong' }); assert.match(r.body.error, /did not accept this key/);
+    r = await a.call('POST', '/settings/ai/check', { provider: 'anthropic', key: 'good-key' }); assert.equal(r.body.suggested, 'claude-sonnet-5-5');
+    r = await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5', maxOutput: 128000 }); assert.ok(!JSON.stringify(r.body).includes('good-key'));
+    const g = (await a.call('POST', '/games', {})).body; const ev = await a.buildGame(g.id, 'lighthouse'); assert.equal(ev.at(-1).kind, 'ok', JSON.stringify(ev.at(-1)));
+    const v = (await a.call('GET', `/games/${g.id}`)).body; assert.equal(v.name, 'Lamp Keeper'); assert.equal(v.problems.length, 0); assert.equal(v.scripts.find((s) => s.path.endsWith('Race')).source, SCRIPT_GOOD); assert.ok(v.parts.length > 50);
+    const second = mock.log.filter((l) => l.path === '/v1/messages')[1].body; assert.equal(second.messages[1].content[0].signature, 'sig0'); assert.equal(second.messages[2].content[0].tool_use_id, second.messages[1].content.find((b) => b.type === 'tool_use').id);
+
+    r = await a.call('POST', `/games/${g.id}/publish`, { place: '123456', replace: true }); assert.match(r.body.error, /Connect your Roblox/);
+    await a.call('POST', '/settings/roblox/app', { clientId: '1234567890', clientSecret: 'app-secret' });
+    const back = await fetch(a.origin + '/oauth/start', { redirect: 'manual' }), auth = await fetch(back.headers.get('location'), { redirect: 'manual' }), cb = await fetch(auth.headers.get('location'), { redirect: 'manual' }); assert.equal(cb.headers.get('location'), '/?roblox=connected');
+    const replay = await fetch(auth.headers.get('location'), { redirect: 'manual' }); assert.match(decodeURIComponent(replay.headers.get('location')), /expired/);
+    r = await a.call('POST', `/games/${g.id}/publish`, { place: 'https://www.roblox.com/games/123456/x' }); assert.equal(r.status, 409);
+    r = await a.call('POST', `/games/${g.id}/publish`, { place: 'https://www.roblox.com/games/123456/x', replace: true }); assert.equal(r.body.version, '3', JSON.stringify(r.body)); assert.equal(mock.state.tokens, 2, 'the short-lived token was refreshed once');
+    const up = mock.log.find((l) => l.method === 'PATCH'); assert.equal(up.headers.authorization, 'Bearer a2'); const sent = up.raw.toString(); assert.ok(sent.includes('{"assetId":123456,"assetType":"Place","published":true}') && sent.includes('application/xml') && sent.includes('<roblox'));
+    await a.call('POST', '/settings/roblox/key', { key: 'roblox-key-abcdefghijklmnop' }); r = await a.call('POST', `/games/${g.id}/publish`, { create: true }); assert.equal(r.body.placeId, '888888'); assert.equal(mock.log.filter((l) => l.method === 'PATCH').at(-1).headers['x-api-key'], 'roblox-key-abcdefghijklmnop');
+    r = await a.call('POST', `/games/${g.id}/publish`, { place: '403403', replace: true }); assert.match(r.body.error, /not allowed to publish/);
+    r = await a.call('POST', `/games/${g.id}/undo`); assert.equal(r.body.scripts.length, 0); assert.equal(r.body.parts.length, 2);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(a.home, 'settings.json')).mode & 0o777, 0o600);
+  } finally { a.stop(); mock.close(); }
+});
+test('works with an OpenAI-style service', async () => {
+  const mock = await startMock(), a = await app({});
+  try {
+    let r = await a.call('POST', '/settings/ai/check', { provider: 'other', url: mock.url + '/oai' }); assert.deepEqual(r.body.models.map((m) => m.id), ['local-builder']);
+    await a.call('POST', '/settings/ai', { provider: 'other', url: mock.url + '/oai', model: 'local-builder' }); const g = (await a.call('POST', '/games', {})).body, ev = await a.buildGame(g.id, 'x'); assert.equal(ev.at(-1).kind, 'ok', JSON.stringify(ev.at(-1)));
+    const b = mock.log.filter((l) => l.path.endsWith('completions'))[1].body; assert.equal(b.messages[2].tool_calls[0].extra_content.google.thought_signature, 'keepme'); assert.equal(b.messages[3].role, 'tool');
+    r = await a.call('POST', '/settings/ai/check', { provider: 'other', url: 'http://example.com/v1' }); assert.equal(r.status, 400);
+  } finally { a.stop(); mock.close(); }
+});
+test('other websites cannot use the local server', async () => {
+  const a = await app({});
+  try {
+    assert.equal((await fetch(a.origin + '/api/games', { method: 'POST', body: '{}' })).status, 403);
+    assert.equal((await fetch(a.origin + '/api/games', { method: 'POST', headers: { 'x-tinkerlot': '1', origin: 'https://evil.example' }, body: '{}' })).status, 403);
+    const status = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/api/settings', headers: { host: 'evil.example' } }, (r) => ok(r.statusCode))); assert.equal(status, 403);
+    const st = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/..%2f..%2fserver.js', headers: { host: `localhost:${a.port}` } }, (r) => ok(r.statusCode))); assert.equal(st, 404);
+  } finally { a.stop(); }
+});
