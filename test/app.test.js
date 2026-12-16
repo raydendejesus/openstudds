@@ -46,7 +46,7 @@ test('build, fix its own mistake, sign in, publish', async () => {
     r = await a.call('POST', '/settings/ai/check', { provider: 'anthropic', key: 'good-key' }); assert.equal(r.body.suggested, 'claude-sonnet-5-5');
     r = await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5', maxOutput: 128000 }); assert.ok(!JSON.stringify(r.body).includes('good-key'));
     const g = (await a.call('POST', '/games', {})).body; const ev = await a.buildGame(g.id, 'lighthouse'); assert.equal(ev.at(-1).kind, 'ok', JSON.stringify(ev.at(-1)));
-    const v = (await a.call('GET', `/games/${g.id}`)).body; assert.equal(v.name, 'Lamp Keeper'); assert.equal(v.problems.length, 0); assert.equal(v.scripts.find((s) => s.path.endsWith('Race')).source, SCRIPT_GOOD); assert.ok(v.parts.length > 50);
+    const v = (await a.call('GET', `/games/${g.id}`)).body; const card = v.chat.at(-1).report; assert.deepEqual(card.scores, [5, 8]); assert.ok(card.reached); assert.equal(card.competitors[0].name, 'Tall Tower'); assert.ok(mock.log.some((l) => l.body && JSON.stringify(l.body).includes(Buffer.from('fake-picture').toString('base64'))), 'the reviewer saw the competitor picture'); assert.equal(v.name, 'Lamp Keeper'); assert.equal(v.problems.length, 0); assert.equal(v.scripts.find((s) => s.path.endsWith('Race')).source, SCRIPT_GOOD); assert.ok(v.parts.length > 50);
     const second = mock.log.filter((l) => l.path === '/v1/messages')[1].body; assert.equal(second.messages[1].content[0].signature, 'sig0'); assert.ok(mock.log.some((l) => l.body && JSON.stringify(l.body).includes('"media_type":"image/png"')), 'the AI was shown a picture'); assert.equal(second.messages[2].content[0].tool_use_id, second.messages[1].content.find((b) => b.type === 'tool_use').id);
 
     r = await a.call('POST', `/games/${g.id}/publish`, { place: '123456', replace: true }); assert.match(r.body.error, /Connect your Roblox/);
@@ -131,5 +131,15 @@ test('compares with popular games and saves the shop', async () => {
     r = await a.call('PUT', `${u}/shop`, { items: [{ name: 'Speed boost', kind: 'Product', id: 77 }] }); assert.equal(r.body.scripts.length, 4);
     r = await a.call('GET', `${u}/shop`); assert.equal(r.body.items[0].id, 77);
     r = await a.call('GET', `${u}/check`); assert.ok(r.body.review.of > 5 && r.body.run.summary);
+  } finally { a.stop(); mock.close(); }
+});
+
+test('self-review can be switched off', async () => {
+  const mock = await startMock(), a = await app({ OPENSTUDDS_ANTHROPIC_URL: mock.url, OPENSTUDDS_ROBLOX_URL: mock.url });
+  try {
+    await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5' }); const g = (await a.call('POST', '/games', {})).body;
+    assert.equal((await a.call('POST', `/games/${g.id}/build`, { text: 'lighthouse', review: false })).status, 200);
+    await (await fetch(`${a.origin}/api/games/${g.id}/events`)).text();
+    assert.equal(mock.state.ratings, 0); assert.equal((await a.call('GET', `/games/${g.id}`)).body.chat.at(-1).report, undefined);
   } finally { a.stop(); mock.close(); }
 });

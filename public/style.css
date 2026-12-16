@@ -176,3 +176,13 @@ dialog::backdrop { background: rgb(27 42 73 / .5); }
 .shop-row { display: grid; grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr) auto; gap: 6px; margin-bottom: 8px; align-items: center; }
 .shop-row input, .shop-row select { border: 2px solid #8794AB; border-radius: 8px; padding: 6px 8px; background: var(--paper); min-width: 0; }
 @media (max-width: 860px) { .shop-row { grid-template-columns: 1fr 1fr; } }
+
+.improve { display: flex; align-items: center; gap: 6px; font-size: 13px; padding-left: 8px; cursor: pointer; white-space: nowrap; }
+.improve input { accent-color: var(--ink); margin: 0; }
+.report { white-space: normal; border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; font-size: 14px; }
+.report-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; } .report-head b { font-size: 24px; }
+.report p { margin: 6px 0 0; } .report .soft, .report small { color: var(--soft); } .report small { display: block; }
+.report details { margin-top: 8px; } .report summary { cursor: pointer; font-weight: 500; }
+.report ul { margin: 6px 0; padding-left: 18px; } .report li { margin-bottom: 4px; }
+.report li.done b { color: var(--leaf); } .report li.missing b { color: var(--brick); }
+.report a { color: var(--focus); }

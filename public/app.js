@@ -42,7 +42,19 @@ let ideas = shuffle(IDEAS).slice(0, 3);
 const stepList = (actions, now) => h('ul', { className: 'steps' }, actions.map((a) => h('li', { className: a.ok ? '' : 'bad' }, a.text)), now && h('li', { className: 'now' }, now));
 function message(m) {
   if (m.role === 'user') return h('div', { className: 'msg user' }, m.text);
-  return h('div', { className: 'msg ' + (m.kind || '') }, m.actions?.length ? h('details', { className: 'steps-wrap' }, h('summary', {}, `${m.actions.length} step${m.actions.length === 1 ? '' : 's'}`), stepList(m.actions)) : null, m.text);
+  return h('div', { className: 'msg ' + (m.kind || '') }, m.actions?.length ? h('details', { className: 'steps-wrap' }, h('summary', {}, `${m.actions.length} step${m.actions.length === 1 ? '' : 's'}`), stepList(m.actions)) : null, m.text, m.report ? reportCard(m.report) : null);
+}
+const MARKS = { done: 'Done', partly: 'Partly', missing: 'Missing' };
+function reportCard(r) {
+  const path = r.scores.length > 1 ? `Scores as it improved: ${r.scores.join(' → ')}.` : null;
+  return h('div', { className: 'report' },
+    h('div', { className: 'report-head' }, h('b', {}, `${r.score} / 10`), h('span', {}, r.reached ? `Matches popular games (about ${r.bar})` : `Not yet at popular games (about ${r.bar})`)),
+    r.verdict && h('p', {}, r.verdict), path && h('p', { className: 'soft' }, path),
+    r.restored && h('p', { className: 'soft' }, 'A later try scored lower, so the best version was kept.'),
+    !r.fresh && h('p', { className: 'soft' }, 'Changes were made after this rating.'),
+    r.requirements.length ? h('details', { open: r.requirements.some((q) => q.result !== 'done') }, h('summary', {}, 'What you asked for and what you got'), h('ul', {}, r.requirements.map((q) => h('li', { className: q.result }, h('b', {}, `${MARKS[q.result]}: `), q.asked, q.note && h('small', {}, q.note))))) : null,
+    r.flaws.length ? h('details', {}, h('summary', {}, `Flaws still there (${r.flaws.length})`), h('ul', {}, r.flaws.map((f) => h('li', {}, f))), h('button', { type: 'button', className: 'secondary', onclick: () => { if (live) return; $('#prompt').value = 'Fix these flaws:\n' + r.flaws.join('\n'); $('#composer').requestSubmit(); } }, 'Fix these')) : null,
+    r.competitors.length ? h('p', { className: 'soft' }, 'Compared with: ', r.competitors.flatMap((c, i) => [i ? ', ' : '', ext(c.url, c.name)])) : null);
 }
 function drawChat() {
   const box = $('#chat'), low = box.scrollHeight - box.scrollTop - box.clientHeight < 90, kids = [];
@@ -96,8 +108,10 @@ $('#composer').addEventListener('submit', attempt(async (ev) => {
   ev.preventDefault(); const box = $('#prompt'), text = box.value.trim(); if (!text) return box.focus();
   if (!settings.ai.ready) return aiDialog();
   if (!game) { game = await api('POST', '/games', {}); remember.set(game.id); if (world) world.show(game.parts, game.lighting, true); }
-  await api('POST', `/games/${game.id}/build`, { text }); box.value = ''; game.chat.push({ role: 'user', text }); follow();
+  await api('POST', `/games/${game.id}/build`, { text, review: $('#improve').checked }); box.value = ''; game.chat.push({ role: 'user', text }); follow();
 }));
+try { $('#improve').checked = localStorage.getItem('improve') !== 'off'; } catch { /* fine */ }
+$('#improve').addEventListener('change', (e) => { try { localStorage.setItem('improve', e.target.checked ? 'on' : 'off'); } catch { /* fine */ } });
 $('#prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
 $('#stopBtn').addEventListener('click', attempt(() => api('POST', `/games/${game.id}/stop`)));
 const step = (way, said) => attempt(async () => {
@@ -235,7 +249,7 @@ function deleteDialog(g) {
 
 function aiDialog() {
   const a = settings.ai; let pick = a.provider || 'anthropic', models = null; const err = errLine(), body = h('div'), save = h('button', { className: 'primary' });
-  const steps = h('input', { type: 'number', min: 5, max: 150, value: settings.maxSteps }); let key, url, sel;
+  const steps = h('input', { type: 'number', min: 5, max: 150, value: settings.maxSteps }), rounds = h('input', { type: 'number', min: 0, max: 10, value: settings.rounds }); let key, url, sel;
   const drawBody = () => {
     const p = settings.providers.find((x) => x.id === pick), has = a.provider === pick && a.hasKey; models = null; err.textContent = '';
     key = secret({ placeholder: has ? 'Saved. Paste a new one to replace it' : 'Paste your key' }); url = h('input', { type: 'url', placeholder: 'http://localhost:11434/v1', value: a.provider === 'other' ? a.url || '' : '' });
@@ -253,11 +267,11 @@ function aiDialog() {
       body.pickBox.replaceChildren(field('Model', sel, 'Bigger models build better games and cost more. Small ones often leave scripts broken.')); sel.focus(); return 'next';
     }
     if (!sel.value) throw new Error('Choose a model.');
-    settings = await api('POST', '/settings/ai', { ...data(), model: sel.value, maxOutput: models.find((m) => m.id === sel.value)?.max, maxSteps: steps.value }); close(); drawChat(); drawChrome(); toast('AI connected'); $('#prompt').focus();
+    settings = await api('POST', '/settings/ai', { ...data(), model: sel.value, maxOutput: models.find((m) => m.id === sel.value)?.max, maxSteps: steps.value, rounds: rounds.value }); close(); drawChat(); drawChrome(); toast('AI connected'); $('#prompt').focus();
   });
   const form = h('form', { onsubmit: async (e) => { e.preventDefault(); await submit()(e); if (models) save.textContent = 'Save'; } }, h('h2', {}, 'Your AI'), h('p', {}, 'OpenStudds uses your own key, so there is no monthly plan here. Each build is charged to your account with the service you pick.'),
     h('fieldset', { className: 'choices' }, h('legend', { className: 'sr' }, 'AI service'), settings.providers.map((p) => h('label', {}, h('input', { type: 'radio', name: 'p', value: p.id, checked: p.id === pick, onchange: () => { pick = p.id; drawBody(); } }), p.label))), body,
-    h('details', {}, h('summary', {}, 'Spending limit'), h('div', { style: 'margin-top:10px' }, field('Most steps per request', steps, 'The AI stops after this many steps and asks before going on. You can also set a spending limit in your AI account.'))),
+    h('details', {}, h('summary', {}, 'Spending limit'), h('div', { style: 'margin-top:10px' }, field('Most steps per request', steps, 'The AI stops after this many steps and asks before going on. You can also set a spending limit in your AI account.'), field('Most improvement rounds', rounds, 'After building, it rates its work and fixes flaws up to this many times. Each round costs more. 0 turns it off.'))),
     h('p', { className: 'hint' }, 'The key is saved in a file only on this computer and is sent only to that service.'), err, foot(a.hasKey && h('button', { type: 'button', className: 'secondary danger', onclick: attempt(async () => { settings = await api('DELETE', '/settings/ai'); close(); drawChat(); toast('Key removed'); }) }, 'Remove key'), save));
   drawBody(); openDialog(form);
 }

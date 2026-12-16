@@ -24,7 +24,7 @@ export const PLAN = [
 
 const read = async (req) => { const c = []; for await (const x of req) c.push(x); return Buffer.concat(c); };
 export async function startMock({ delay = 0, port = 0 } = {}) {
-  const log = []; const state = { tokens: 0, polls: 0 };
+  const log = []; const state = { tokens: 0, polls: 0, ratings: 0 };
   const srv = http.createServer(async (req, res) => {
     const raw = await read(req), url = new URL(req.url, 'http://x'); const entry = { method: req.method, path: url.pathname, query: url.searchParams, headers: req.headers, raw }; log.push(entry);
     const json = (b, s = 200) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
@@ -32,7 +32,9 @@ export async function startMock({ delay = 0, port = 0 } = {}) {
     // AI, Claude style
     if (url.pathname === '/v1/models') return req.headers['x-api-key'] === 'good-key' ? json({ data: [{ id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', max_tokens: 128000 }, { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', max_tokens: 128000 }] }) : json({ error: { message: 'invalid x-api-key' } }, 401);
     if (url.pathname === '/v1/messages') {
-      const b = JSON.parse(raw); entry.body = b; const n = b.messages.filter((m) => m.role === 'assistant').length, p = PLAN[n];
+      const b = JSON.parse(raw); entry.body = b; const n = b.messages.filter((m) => m.role === 'assistant').length;
+      const rating = b.tools?.some((t) => t.name === 'rate_game');
+      const p = rating ? { calls: [['rate_game', { score: state.ratings++ ? 8 : 5, bar: 8, verdict: 'Close.', requirements: [{ asked: 'A lighthouse', result: 'done' }], flaws: ['The sea is bare'] }]] } : JSON.stringify(b.messages.at(-1)).includes('A strict reviewer') ? { calls: [['set_properties', { path: 'Lighting', properties: { ClockTime: 18 } }]] } : PLAN[n] || { text: PLAN.at(-1).text, calls: [] };
       res.writeHead(200, { 'content-type': 'text/event-stream' }); const ev = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
       ev({ type: 'message_start', message: { usage: { input_tokens: 1000, output_tokens: 1 } } }); let i = 0;
       ev({ type: 'content_block_start', index: i, content_block: { type: 'thinking', thinking: '' } }); ev({ type: 'content_block_delta', index: i, delta: { type: 'signature_delta', signature: 'sig' + n } }); ev({ type: 'content_block_stop', index: i++ });
@@ -43,13 +45,16 @@ export async function startMock({ delay = 0, port = 0 } = {}) {
     // AI, OpenAI style
     if (url.pathname === '/oai/models') return json({ data: [{ id: 'local-builder' }, { id: 'text-embedding-x' }] });
     if (url.pathname === '/oai/chat/completions') {
-      const b = JSON.parse(raw); entry.body = b; const n = b.messages.filter((m) => m.role === 'assistant').length, p = PLAN[n]; res.writeHead(200, { 'content-type': 'text/event-stream' }); const ev = (o) => res.write(`data: ${JSON.stringify(o)}\r\n\r\n`);
+      const b = JSON.parse(raw); entry.body = b; const n = b.messages.filter((m) => m.role === 'assistant').length; const rating = b.tools?.some((t) => t.function.name === 'rate_game');
+      const p = rating ? { calls: [['rate_game', { score: 9, bar: 8, verdict: 'Good.', requirements: [], flaws: [] }]] } : PLAN[n]; res.writeHead(200, { 'content-type': 'text/event-stream' }); const ev = (o) => res.write(`data: ${JSON.stringify(o)}\r\n\r\n`);
       if (p.text) ev({ choices: [{ delta: { content: p.text } }] });
       p.calls.forEach(([name, args], i) => { const s = JSON.stringify(args), h = Math.floor(s.length / 2); ev({ choices: [{ delta: { tool_calls: [{ index: i, id: `c${n}_${i}`, type: 'function', extra_content: { google: { thought_signature: 'keepme' } }, function: { name, arguments: s.slice(0, h) } }] } }] }); ev({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: s.slice(h) } }] } }] }); });
       ev({ choices: [{ delta: {}, finish_reason: p.calls.length ? 'tool_calls' : 'stop' }] }); ev({ choices: [], usage: { prompt_tokens: 900, completion_tokens: 300 } }); res.write('data: [DONE]\r\n\r\n'); return res.end();
     }
     // Roblox
     if (url.pathname === '/search-api/omni-search') return json({ searchResults: [{ contents: [{ contentType: 'Game', universeId: 5, rootPlaceId: 55, name: 'Tall Tower', playerCount: 900, totalUpVotes: 90, totalDownVotes: 10 }] }] });
+    if (url.pathname === '/v1/games/multiget/thumbnails') return json({ data: [{ universeId: 5, thumbnails: [{ imageUrl: `http://${req.headers.host}/thumb.png` }] }] });
+    if (url.pathname === '/thumb.png') { res.writeHead(200, { 'content-type': 'image/Png' }); return res.end(Buffer.from('fake-picture')); }
     if (url.pathname === '/v1/games') return json({ data: [{ id: 5, visits: 1000, description: 'Climb\nhigh' }] });
     if (url.pathname === '/oauth/v1/authorize') { state.challenge = url.searchParams.get('code_challenge'); const to = new URL(url.searchParams.get('redirect_uri')); to.searchParams.set('code', 'the-code'); to.searchParams.set('state', url.searchParams.get('state')); res.writeHead(302, { location: to.href }); return res.end(); }
     if (url.pathname === '/oauth/v1/token') {

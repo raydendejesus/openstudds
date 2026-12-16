@@ -22,7 +22,7 @@
     <form id="composer" class="composer">
       <label for="prompt" class="sr">Describe your game or a change</label>
       <textarea id="prompt" rows="3" placeholder="Describe your game or a change"></textarea>
-      <div class="row"><span id="meter" class="meter"></span><button type="button" id="stopBtn" class="secondary" hidden>Stop</button><button id="sendBtn" class="primary">Build</button></div>
+      <div class="row"><label class="improve" title="After building, rate the result against popular games and fix the flaws. Uses more AI credit."><input type="checkbox" id="improve" checked> Keep improving</label><span id="meter" class="meter"></span><button type="button" id="stopBtn" class="secondary" hidden>Stop</button><button id="sendBtn" class="primary">Build</button></div>
     </form>
   </section>
   <section class="stage" aria-label="Game">

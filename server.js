@@ -32,7 +32,7 @@ const game = (id) => getGame(id) || (() => { throw new HttpError(404, 'That game
 const idle = (id) => { if (jobs.get(id)?.running) throw new HttpError(409, 'Wait for the current build to finish, or stop it.'); };
 
 const aiStatus = () => { const a = getSettings().ai; return { provider: a.provider || null, model: a.model || null, url: a.url || null, hasKey: Boolean(a.key), ready: Boolean(a.provider && a.model) }; };
-const settingsView = () => ({ ai: aiStatus(), maxSteps: getSettings().maxSteps, roblox: { ...roblox.status(), redirect: REDIRECT, defaultScopes: roblox.DEFAULT_SCOPES }, providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyPage: p.keyPage })), home: HOME });
+const settingsView = () => ({ ai: aiStatus(), maxSteps: getSettings().maxSteps, rounds: getSettings().rounds, roblox: { ...roblox.status(), redirect: REDIRECT, defaultScopes: roblox.DEFAULT_SCOPES }, providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyPage: p.keyPage })), home: HOME });
 const gameCard = (g) => ({ id: g.id, name: g.name, updated: g.updated, parts: Object.values(g.tree).filter((t) => isA(t.class, 'BasePart')).length });
 const gameView = (g) => ({
   id: g.id, name: g.name, summary: g.summary, chat: g.chat, usage: g.usage, placeId: g.placeId, canUndo: g.undo.length > 0, canRedo: Boolean(g.redo?.length), problems: checkGame(g), building: Boolean(jobs.get(g.id)?.running),
@@ -41,7 +41,7 @@ const gameView = (g) => ({
   lighting: g.tree.Lighting?.props || {},
 });
 
-function startBuild(g, request) {
+function startBuild(g, request, review) {
   const ai = getSettings().ai; if (!ai.provider || !ai.model) throw new HttpError(400, 'Add an AI key first.');
   idle(g.id);
   const job = { events: [], listeners: new Set(), abort: new AbortController(), running: true }; jobs.set(g.id, job);
@@ -49,9 +49,9 @@ function startBuild(g, request) {
   snapshot(g);
   g.chat.push({ role: 'user', text: request, at: Date.now() }); saveGame(g);
   const actions = [];
-  const finish = (text, kind) => { g.chat.push({ role: 'app', text, kind, actions, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
-  build({ project: g, request, ai: { ...ai }, maxSteps: getSettings().maxSteps, signal: job.abort.signal, save: () => saveGame(g), emit: (e) => { if (e.type === 'action') actions.push({ text: e.text, ok: e.ok }); emit(e); } })
-    .then((r) => finish(r.text, r.finished ? 'ok' : 'limit'))
+  const finish = (text, kind, report) => { g.chat.push({ role: 'app', text, kind, actions, report, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
+  build({ project: g, request, ai: { ...ai }, maxSteps: getSettings().maxSteps, rounds: review ? getSettings().rounds : 0, signal: job.abort.signal, save: () => saveGame(g), emit: (e) => { if (e.type === 'action') actions.push({ text: e.text, ok: e.ok }); emit(e); } })
+    .then((r) => finish(r.text, r.finished ? 'ok' : 'limit', r.report))
     .catch((e) => { if (job.abort.signal.aborted) return finish('Stopped. Everything built so far is kept.', 'stopped'); if (!(e instanceof AIError)) console.error(e); finish(e instanceof AIError ? e.message : 'Something went wrong while building. Try again.', 'error'); });
 }
 
@@ -77,6 +77,7 @@ const routes = [
     s.ai = { provider: b.provider, url, key: String(b.key || '').trim() || (same ? cur.key : '') || '', model: String(b.model), maxOutput: Number(b.maxOutput) || null };
     if (!s.ai.key && b.provider !== 'other') { s.ai = cur; throw new HttpError(400, 'Paste your key first.'); }
     if (b.maxSteps) s.maxSteps = Math.max(5, Math.min(150, Math.round(Number(b.maxSteps)) || 40));
+    if (b.rounds !== undefined && b.rounds !== '') s.rounds = Math.max(0, Math.min(10, Math.round(Number(b.rounds)) || 0));
     saveSettings(); return settingsView();
   }],
   ['DELETE', '/api/settings/ai', () => { getSettings().ai = {}; saveSettings(); return settingsView(); }],
@@ -94,7 +95,7 @@ const routes = [
   ['GET', '/api/games/:id', ([id]) => gameView(game(id))],
   ['PATCH', '/api/games/:id', ([id], b) => { const g = game(id); if (String(b.name || '').trim()) g.name = String(b.name).trim().slice(0, 50); saveGame(g); return gameView(g); }],
   ['DELETE', '/api/games/:id', ([id]) => { idle(id); deleteGame(id); return { ok: true }; }],
-  ['POST', '/api/games/:id/build', ([id], b) => { const t = String(b.text || '').trim(); if (!t) throw new HttpError(400, 'Describe what you want first.'); const g = game(id); startBuild(g, t.slice(0, 8000)); return { ok: true }; }],
+  ['POST', '/api/games/:id/build', ([id], b) => { const t = String(b.text || '').trim(); if (!t) throw new HttpError(400, 'Describe what you want first.'); const g = game(id); startBuild(g, t.slice(0, 8000), b.review !== false); return { ok: true }; }],
   ['POST', '/api/games/:id/stop', ([id]) => { jobs.get(id)?.abort.abort(); return { ok: true }; }],
   ['POST', '/api/games/:id/undo', ([id]) => step(id, 'undo', 'Went back to before the last change.')],
   ['POST', '/api/games/:id/redo', ([id]) => step(id, 'redo', 'Brought the change back.')],
