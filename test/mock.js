@@ -18,6 +18,7 @@ export const PLAN = [
   { calls: [['set_properties', { path: 'Workspace/Spawn', properties: '{"Position":[42,0.8,14]}' }], ['set_properties', { path: 'Lighting', properties: { ClockTime: 17.2 } }], ['add_instance', { path: 'ReplicatedStorage/LampLit', class: 'RemoteEvent' }], ['add_instance', { path: 'StarterGui/Hud/Timer', class: 'TextLabel', properties: '{"Size":[0.3,0,0.08,0],"Position":[0.35,0,0.02,0],"Text":"0.0","TextScaled":true,"BackgroundColor3":"#1B2A49","TextColor3":"#FFFFFF"}' }], ['write_script', { path: 'ServerScriptService/Race', type: 'Script', source: SCRIPT_BAD }]] },
   { text: 'All done!', calls: [] },
   { calls: [['write_script', { path: 'ServerScriptService/Race', type: 'Script', source: SCRIPT_GOOD }], ['write_script', { path: 'StarterPlayer/StarterPlayerScripts/TimerView', type: 'LocalScript', source: 'local event = game:GetService("ReplicatedStorage"):WaitForChild("LampLit")\nevent.OnClientEvent:Connect(function(seconds: number)\n\tprint(`Lit in {seconds} seconds`)\nend)\n' }]] },
+  { text: 'Let me check it over.', calls: [['look_at_map', {}]] },
   { text: 'You have a lighthouse on a small island, with a spiral of rocks to climb. Jump up from the dock, touch the lamp, and try to beat your time. Next, we could add waves that knock loose rocks into the sea.', calls: [] },
 ];
 
@@ -48,6 +49,8 @@ export async function startMock({ delay = 0, port = 0 } = {}) {
       ev({ choices: [{ delta: {}, finish_reason: p.calls.length ? 'tool_calls' : 'stop' }] }); ev({ choices: [], usage: { prompt_tokens: 900, completion_tokens: 300 } }); res.write('data: [DONE]\r\n\r\n'); return res.end();
     }
     // Roblox
+    if (url.pathname === '/search-api/omni-search') return json({ searchResults: [{ contents: [{ contentType: 'Game', universeId: 5, rootPlaceId: 55, name: 'Tall Tower', playerCount: 900, totalUpVotes: 90, totalDownVotes: 10 }] }] });
+    if (url.pathname === '/v1/games') return json({ data: [{ id: 5, visits: 1000, description: 'Climb\nhigh' }] });
     if (url.pathname === '/oauth/v1/authorize') { state.challenge = url.searchParams.get('code_challenge'); const to = new URL(url.searchParams.get('redirect_uri')); to.searchParams.set('code', 'the-code'); to.searchParams.set('state', url.searchParams.get('state')); res.writeHead(302, { location: to.href }); return res.end(); }
     if (url.pathname === '/oauth/v1/token') {
       const f = new URLSearchParams(raw.toString()); if (f.get('client_secret') !== 'app-secret') return json({ error: 'invalid_client' }, 401);

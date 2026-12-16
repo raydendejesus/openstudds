@@ -1,9 +1,9 @@
 {
-  "name": "tinkerlot",
+  "name": "openstudds",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Describe a Roblox game, build it with your own AI key, publish it to your account.",
-  "scripts": { "start": "node server.js", "test": "node --test test/" },
+  "scripts": { "start": "node server.js", "test": "node --test test/app.test.js" },
   "engines": { "node": ">=20" }
 }

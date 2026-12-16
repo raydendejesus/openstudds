@@ -31,10 +31,23 @@ export class World {
     let down = null; canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
     canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) this.pick(e); });
   }
+  aim(dir) { if (!this.center) return; this.controls.target.copy(this.center); this.camera.position.copy(this.center).add(dir.clone().multiplyScalar(this.r * 1.75)); this.controls.update(); this.draw(); }
+  home() { this.aim(new THREE.Vector3(.85, .72, 1.1)); }
+  top() { this.aim(new THREE.Vector3(0, 1.75, .001)); }
+  spin() { this.controls.autoRotate = !this.controls.autoRotate; this.controls.autoRotateSpeed = 1.2; this.draw(); return this.controls.autoRotate; }
+  photo(done) { this.renderer.render(this.scene, this.camera); this.canvas.toBlob(done, 'image/png'); }
+  mark(p) {
+    if (this.outline) { this.scene.remove(this.outline); this.outline.geometry.dispose(); this.outline.material.dispose(); this.outline = null; }
+    if (p) {
+      this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...p.z.map((n) => n + .15))), new THREE.LineBasicMaterial({ color: '#ff3d7f' }));
+      this.outline.position.set(...p.p); this.outline.rotation.set(...(p.r || [0, 0, 0]).map(THREE.MathUtils.degToRad), 'YXZ'); this.scene.add(this.outline);
+    }
+    this.draw();
+  }
   resize() { const w = this.canvas.parentElement.clientWidth, h = this.canvas.parentElement.clientHeight; if (!w || h < 80) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.draw(); }
   draw() { if (this.queued) return; this.queued = true; requestAnimationFrame((t) => { this.queued = false; this.frame(t); }); }
   frame(now) {
-    let more = this.controls.update();
+    let more = this.controls.update() || this.controls.autoRotate;
     if (this.falling.length) {
       const m = new THREE.Matrix4();
       this.falling = this.falling.filter((f) => {
@@ -70,9 +83,10 @@ export class World {
     }
     added.sort((a, b) => a.y - b.y); const gap = Math.min(22, 900 / (added.length || 1));
     added.forEach((a, n) => { a.t0 = now + n * gap; a.h = 46; const m = a.m.clone(); m.elements[13] += a.h; a.mesh.setMatrixAt(a.i, m); this.falling.push(a); });
-    this.known = new Set(parts.map((p) => p.id));
+    this.known = new Set(parts.map((p) => p.id)); this.mark(null);
     if (box.isEmpty()) box.expandByPoint(new THREE.Vector3());
     const ball = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(45, ball.radius * .8) * Math.max(1, .95 / this.camera.aspect);
+    this.center = ball.center.clone();
     this.scene.fog = new THREE.Fog(sky, r * 6, r * 16);
     this.sun.position.copy(ball.center).add(new THREE.Vector3(.55, 1, .35).multiplyScalar(r * 2)); this.sun.target.position.copy(ball.center); const c = this.sun.shadow.camera; Object.assign(c, { left: -r * 1.2, right: r * 1.2, top: r * 1.2, bottom: -r * 1.2, near: 1, far: r * 5 }); c.updateProjectionMatrix();
     if (fresh || Math.abs(r - (this.r || 0)) > (this.r || 1) * .3) { const aim = ball.center; this.controls.target.copy(aim); this.camera.position.copy(aim).add(new THREE.Vector3(.85, .72, 1.1).multiplyScalar(r * 1.75)); this.r = r; this.camera.far = Math.max(6000, r * 30); this.camera.updateProjectionMatrix(); }
@@ -80,6 +94,6 @@ export class World {
   }
   pick(ev) {
     const b = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1), this.camera);
-    const hit = ray.intersectObjects(this.meshes)[0]; this.onPick(hit ? hit.object.userData[hit.instanceId] : null);
+    const hit = ray.intersectObjects(this.meshes)[0]; const part = hit ? hit.object.userData[hit.instanceId] : null; this.mark(part); this.onPick(part);
   }
 }

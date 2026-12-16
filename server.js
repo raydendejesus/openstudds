@@ -1,16 +1,19 @@
 #!/usr/bin/env node
-// Tinkerlot runs on this computer only. Start it with: node server.js
+// OpenStudds runs on this computer only. Start it with: node server.js
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { getSettings, saveSettings, listGames, getGame, saveGame, deleteGame, HOME } from './lib/store.js';
-import { newProject, checkGame, isA } from './lib/project.js';
+import { newProject, checkGame, isA, runAction, snapshot, travel, duplicate, backupOf, fromBackup, classOf, ToolError } from './lib/project.js';
 import { toRbxlx } from './lib/rbxlx.js';
 import { PROVIDERS, listModels, AIError } from './lib/ai.js';
 import { build } from './lib/builder.js';
 import * as roblox from './lib/roblox.js';
+import { playTest, review } from './lib/playtest.js';
+import { popularGames } from './lib/compare.js';
+import { shopItems, setShop, missingRewards } from './lib/shop.js';
 
 const PORT = Number(process.env.PORT) || 4747;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -20,9 +23,9 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const jobs = new Map(); // game id -> { events, listeners, abort, running }
 
 class HttpError extends Error { constructor(status, m) { super(m); this.status = status; } }
-const json = (res, body, status = 200) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
-async function body(req) {
-  let s = ''; for await (const c of req) { s += c; if (s.length > 2e6) throw new HttpError(413, 'That is too large.'); }
+const json = (res, body, status = 200) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(body)); };
+async function body(req, max = 2e6) {
+  req.setEncoding('utf8'); let s = ''; for await (const c of req) { s += c; if (s.length > max) throw new HttpError(413, 'That is too large.'); }
   try { return s ? JSON.parse(s) : {}; } catch { throw new HttpError(400, 'That request could not be read.'); }
 }
 const game = (id) => getGame(id) || (() => { throw new HttpError(404, 'That game no longer exists.'); })();
@@ -32,7 +35,7 @@ const aiStatus = () => { const a = getSettings().ai; return { provider: a.provid
 const settingsView = () => ({ ai: aiStatus(), maxSteps: getSettings().maxSteps, roblox: { ...roblox.status(), redirect: REDIRECT, defaultScopes: roblox.DEFAULT_SCOPES }, providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyPage: p.keyPage })), home: HOME });
 const gameCard = (g) => ({ id: g.id, name: g.name, updated: g.updated, parts: Object.values(g.tree).filter((t) => isA(t.class, 'BasePart')).length });
 const gameView = (g) => ({
-  id: g.id, name: g.name, summary: g.summary, chat: g.chat, usage: g.usage, placeId: g.placeId, canUndo: g.undo.length > 0, problems: checkGame(g), building: Boolean(jobs.get(g.id)?.running),
+  id: g.id, name: g.name, summary: g.summary, chat: g.chat, usage: g.usage, placeId: g.placeId, canUndo: g.undo.length > 0, canRedo: Boolean(g.redo?.length), problems: checkGame(g), building: Boolean(jobs.get(g.id)?.running),
   parts: Object.entries(g.tree).filter(([p, t]) => p.startsWith('Workspace/') && isA(t.class, 'BasePart')).map(([p, t]) => ({ id: p, c: t.class, s: t.props.Shape, p: t.props.Position || [0, 0, 0], r: t.props.Orientation, z: t.props.Size || [4, 1, 2], k: t.props.Color || '#A3A2A5', m: t.props.Material || 'Plastic', t: t.props.Transparency || 0 })),
   scripts: Object.entries(g.tree).filter(([, t]) => t.source !== undefined).map(([p, t]) => ({ path: p, type: t.class, source: t.source })),
   lighting: g.tree.Lighting?.props || {},
@@ -43,7 +46,7 @@ function startBuild(g, request) {
   idle(g.id);
   const job = { events: [], listeners: new Set(), abort: new AbortController(), running: true }; jobs.set(g.id, job);
   const emit = (e) => { job.events.push(e); for (const l of job.listeners) l(e); };
-  g.undo.push({ name: g.name, summary: g.summary, tree: structuredClone(g.tree) }); if (g.undo.length > 5) g.undo.shift();
+  snapshot(g);
   g.chat.push({ role: 'user', text: request, at: Date.now() }); saveGame(g);
   const actions = [];
   const finish = (text, kind) => { g.chat.push({ role: 'app', text, kind, actions, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
@@ -53,6 +56,11 @@ function startBuild(g, request) {
 }
 
 const safeUrl = (u) => { let x; try { x = new URL(u); } catch { throw new HttpError(400, 'Enter the full address, starting with https:// or http://localhost.'); } if (x.protocol !== 'https:' && !(x.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname))) throw new HttpError(400, 'Use an https address, or http://localhost for an AI on this computer.'); return x.href.replace(/\/$/, ''); };
+
+function step(id, way, note) {
+  idle(id); const g = game(id); if (!travel(g, way)) throw new HttpError(400, `There is nothing to ${way}.`);
+  g.chat.push({ role: 'app', kind: 'note', text: note, at: Date.now() }); saveGame(g); return gameView(g);
+}
 
 const routes = [
   ['GET', '/api/settings', () => settingsView()],
@@ -88,8 +96,36 @@ const routes = [
   ['DELETE', '/api/games/:id', ([id]) => { idle(id); deleteGame(id); return { ok: true }; }],
   ['POST', '/api/games/:id/build', ([id], b) => { const t = String(b.text || '').trim(); if (!t) throw new HttpError(400, 'Describe what you want first.'); const g = game(id); startBuild(g, t.slice(0, 8000)); return { ok: true }; }],
   ['POST', '/api/games/:id/stop', ([id]) => { jobs.get(id)?.abort.abort(); return { ok: true }; }],
-  ['POST', '/api/games/:id/undo', ([id]) => { idle(id); const g = game(id), u = g.undo.pop(); if (!u) throw new HttpError(400, 'There is nothing to undo.'); Object.assign(g, u); g.chat.push({ role: 'app', kind: 'note', text: 'Went back to before the last change.', at: Date.now() }); saveGame(g); return gameView(g); }],
-  ['PUT', '/api/games/:id/script', ([id], b) => { idle(id); const s = game(id).tree[b.path]; if (!s || s.source === undefined) throw new HttpError(404, 'That script no longer exists.'); s.source = String(b.source ?? ''); saveGame(game(id)); return gameView(game(id)); }],
+  ['POST', '/api/games/:id/undo', ([id]) => step(id, 'undo', 'Went back to before the last change.')],
+  ['POST', '/api/games/:id/redo', ([id]) => step(id, 'redo', 'Brought the change back.')],
+  ['POST', '/api/games/:id/duplicate', ([id]) => { const g = duplicate(game(id)); saveGame(g); return gameView(g); }],
+  ['GET', '/api/games/:id/check', ([id]) => { const g = game(id); return { run: playTest(g.tree), review: review(g.tree) }; }],
+  ['POST', '/api/games/:id/compare', async (_, b) => { try { return { games: await popularGames(b.search) }; } catch { throw new HttpError(502, 'Roblox search could not be reached. Try again.'); } }],
+  ['GET', '/api/games/:id/shop', ([id]) => { const g = game(id); return { items: shopItems(g.tree), missing: missingRewards(g.tree) }; }],
+  ['PUT', '/api/games/:id/shop', ([id], b) => {
+    idle(id); const g = game(id), before = structuredClone(g.tree), undo = g.undo.slice(), redo = g.redo; snapshot(g);
+    try { setShop(g, b.items, { fromPerson: true }); } catch (e) { g.tree = before; g.undo = undo; g.redo = redo; throw e; }
+    saveGame(g); return gameView(g);
+  }],
+  ['POST', '/api/import', (_, b) => { const g = fromBackup(b.backup); saveGame(g); return gameView(g); }],
+  ['PUT', '/api/games/:id/script', ([id], b) => {
+    idle(id); const g = game(id), path = String(b.path || ''), s = Object.hasOwn(g.tree, path) ? g.tree[path] : null;
+    if (b.create) {
+      if (s || classOf(g.tree, path)) throw new HttpError(409, 'Something with that name is already there.');
+      const before = structuredClone(g.tree), undo = g.undo.slice(), redo = g.redo; snapshot(g);
+      try { runAction(g, 'write_script', { path, type: b.type, source: '-- ' + path.split('/').at(-1) + '\n' }); } catch (e) { g.tree = before; g.undo = undo; g.redo = redo; throw e; }
+    } else {
+      if (!s || s.source === undefined) throw new HttpError(404, 'That script no longer exists.');
+      const source = String(b.source ?? ''); if (source.length > 190000) throw new HttpError(413, 'That script is too long.');
+      if (source !== s.source) { snapshot(g); g.tree[path].source = source; }
+    }
+    saveGame(g); return gameView(g);
+  }],
+  ['DELETE', '/api/games/:id/script', ([id], b) => {
+    idle(id); const g = game(id), path = String(b.path || '');
+    if (!Object.hasOwn(g.tree, path) || g.tree[path].source === undefined) throw new HttpError(404, 'That script no longer exists.');
+    snapshot(g); runAction(g, 'delete', { path }); saveGame(g); return gameView(g);
+  }],
   ['POST', '/api/games/:id/publish', async ([id], b) => {
     idle(id); const g = game(id);
     if (!roblox.status().connected) throw new HttpError(400, 'Connect your Roblox account first.');
@@ -114,10 +150,10 @@ function serveFile(res, name) {
 const server = http.createServer(async (req, res) => {
   try {
     // Only this computer's own page may talk to the server.
-    if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.headers.host)) throw new HttpError(403, 'Open Tinkerlot at ' + ORIGIN);
+    if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.headers.host)) throw new HttpError(403, 'Open OpenStudds at ' + ORIGIN);
     const url = new URL(req.url, ORIGIN);
     if (req.headers.host.startsWith('127.')) { res.writeHead(302, { location: ORIGIN + url.pathname }).end(); return; }
-    if (req.method !== 'GET' && (req.headers['x-tinkerlot'] !== '1' || (req.headers.origin && req.headers.origin !== ORIGIN))) throw new HttpError(403, 'That request did not come from Tinkerlot.');
+    if (req.method !== 'GET' && (req.headers['x-openstudds'] !== '1' || (req.headers.origin && req.headers.origin !== ORIGIN))) throw new HttpError(403, 'That request did not come from OpenStudds.');
 
     if (url.pathname === '/oauth/start') { res.writeHead(302, { location: roblox.startSignIn(REDIRECT) }).end(); return; }
     if (url.pathname === '/oauth/callback') {
@@ -138,20 +174,25 @@ const server = http.createServer(async (req, res) => {
       const g = game(m[1]), name = (g.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'game') + '.rbxlx';
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="game.rbxlx"; filename*=UTF-8''${encodeURIComponent(name)}` }); res.end(toRbxlx(g)); return;
     }
+    if (req.method === 'GET' && (m = /^\/api\/games\/(g[a-z0-9]+)\/backup$/.exec(url.pathname))) {
+      const g = game(m[1]), name = (g.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'game') + '.openstudds.json';
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="backup.openstudds.json"; filename*=UTF-8''${encodeURIComponent(name)}` }); res.end(JSON.stringify(backupOf(g))); return;
+    }
     if (url.pathname.startsWith('/api/')) {
-      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req))); }
+      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req, url.pathname === '/api/import' ? 2e7 : 2e6))); }
       throw new HttpError(404, 'Not found.');
     }
-    serveFile(res, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
+    let name; try { name = decodeURIComponent(url.pathname); } catch { throw new HttpError(400, 'That address could not be read.'); }
+    serveFile(res, url.pathname === '/' ? 'index.html' : name);
   } catch (e) {
-    const known = e instanceof HttpError || e instanceof AIError || e instanceof roblox.RobloxError; if (!known) console.error(e);
+    const known = e instanceof HttpError || e instanceof AIError || e instanceof roblox.RobloxError || e instanceof ToolError; if (!known) console.error(e);
     if (res.headersSent) res.end(); else json(res, { error: known ? e.message : 'Something went wrong. Try again.' }, e instanceof HttpError ? e.status : known ? 400 : 500);
   }
 });
-server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Tinkerlot may already be running. Open ${ORIGIN}` : e.message); process.exit(1); });
+server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `OpenStudds may already be running. Open ${ORIGIN}` : e.message); process.exit(1); });
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  Tinkerlot is running at ${ORIGIN}\n  Keep this window open while you use it. Press Ctrl+C to stop.\n`);
-  if (process.env.TINKERLOT_NO_OPEN) return;
+  console.log(`\n  OpenStudds is running at ${ORIGIN}\n  Keep this window open while you use it. Press Ctrl+C to stop.\n`);
+  if (process.env.OPENSTUDDS_NO_OPEN) return;
   const [cmd, args] = process.platform === 'darwin' ? ['open', [ORIGIN]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', ORIGIN]] : ['xdg-open', [ORIGIN]];
   spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 });

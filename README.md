@@ -1,38 +1,53 @@
-# Tinkerlot
+# OpenStudds
 
 Describe a Roblox game, and an AI builds the map, interface and scripts using your own AI key. Then publish it to your Roblox account or download it as a place file.
 
-Tinkerlot is its own app. It is not connected to studs.gg or Roblox.
+OpenStudds is not affiliated with Roblox.
+
+## What it does
+
+- **Builds from plain words.** Ask for a game, then ask for changes.
+- **The AI sees its own work.** It gets a picture of the map from an angle and from above, and fixes what looks wrong.
+- **Play test.** A practice run walks and jumps from the spawn and reports goals that cannot be reached. A checklist shows what the game is still missing.
+- **Compare.** Look at popular games like yours (players, likes, descriptions) to see how yours measures up.
+- **Shop.** Game passes and developer products, with the purchase code written for you.
+- **Safety checks.** Backdoor tricks such as `loadstring` or `require` with a number are blocked from publishing.
+- **Your tools.** 3D view, script editor, undo and redo, copies, backup files, dark mode.
 
 ## Start it
 
 1. Install Node.js 20 or newer from https://nodejs.org.
-2. Unzip this folder.
-3. Windows: double-click `Start Tinkerlot.bat`. Mac: double-click `Start Tinkerlot.command`. If your Mac blocks it, or you use Linux, open a terminal in this folder and run `node server.js`.
+2. Download this folder.
+3. Windows: double-click `Start OpenStudds.bat`. Mac: double-click `Start OpenStudds.command`. If your Mac blocks it, or you use Linux, open a terminal in this folder and run `node server.js`.
 4. Your browser opens http://localhost:4747. Keep the other window open while you use it.
 
 ## Connect an AI
 
 Choose **Add your AI key**, pick Claude, OpenAI, Gemini or OpenRouter, and paste a key. **Other** works with any service that copies the OpenAI format, including Ollama or LM Studio running on your own computer.
 
-You pay the AI service for what you use. A Claude or ChatGPT subscription does not include API credit. Set a spending limit in your AI account, and change "Most steps per request" in AI settings if you want builds to stop sooner.
+You pay the AI service for what you use. A Claude or ChatGPT subscription does not include API credit. Set a spending limit in your AI account, and change "Most steps per request" in AI settings if you want builds to stop sooner. Models that cannot read pictures still work, but they cannot see the map.
 
 ## Connect Roblox
 
-**API key (simpler).** At https://create.roblox.com/dashboard/credentials create an API key under your own account, not a group. Add **universe**, pick your game, and turn on **publish**. To let Tinkerlot make new games too, also turn on **write**.
+**API key (simpler).** At https://create.roblox.com/dashboard/credentials create an API key under your own account, not a group. Add **universe**, pick your game, and turn on **publish**. To let OpenStudds make new games too, also turn on **write**.
 
-**Sign in with Roblox.** This shows the normal Roblox authorize screen. You first register your own OAuth 2.0 app with Roblox, which needs an ID-verified account. Add `http://localhost:4747/oauth/callback` as a redirect URL, then paste the client ID and secret into Tinkerlot. The permissions Tinkerlot asks for must match the ones you turned on.
+**Sign in with Roblox.** This shows the normal Roblox authorize screen. You first register your own OAuth 2.0 app with Roblox, which needs an ID-verified account. Add `http://localhost:4747/oauth/callback` as a redirect URL, then paste the client ID and secret into OpenStudds. The permissions OpenStudds asks for must match the ones you turned on.
 
 **Neither.** Choose **Download** and open the `.rbxlx` file in Roblox Studio.
 
 Publishing to an existing game replaces everything in it.
 
+## Selling things
+
+Press **Shop**, add your items, then publish. Create each pass or product in the Creator Dashboard, paste its ID into the Shop window, and publish again. Items without an ID show as "coming soon". The AI cannot set IDs, so only you decide where money goes. Test a purchase in Roblox before sharing the game.
+
 ## Good to know
 
-- The 3D view shows the map only. Scripts are checked for typing mistakes but are not run, so play the game in Roblox before you share it.
-- Keys and games are stored in a `.tinkerlot` folder in your home folder. Do not share that folder.
+- The 3D view and the practice run cover the map only. Scripts are checked but not run, so play the game in Roblox before you share it.
+- The safety checks catch common tricks, not every possible one. Read scripts you did not write.
+- Keys and games are stored in a `.openstudds` folder in your home folder. Do not share that folder.
 - The app only accepts connections from this computer. Do not put it on a public server: anyone who opened it could use your keys.
-- `node --test test/` runs the automated tests.
+- `node --test test/app.test.js` runs the automated tests.
 
 ## Included work by others
 

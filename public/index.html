@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tinkerlot</title>
+<title>OpenStudds</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -12,11 +12,13 @@
   <section class="side" aria-label="Chat">
     <header class="top">
       <img src="/icon.svg" alt="" width="30" height="30">
-      <button id="gamesBtn" class="game-name" aria-haspopup="menu" aria-expanded="false"><span id="gameName">Tinkerlot</span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="gamesBtn" class="game-name" aria-haspopup="menu" aria-expanded="false"><span id="gameName">OpenStudds</span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="themeBtn" class="quiet" aria-label="Switch between light and dark">Dark</button>
       <button id="settingsBtn" class="quiet">Settings</button>
       <div id="gamesMenu" class="menu" role="menu" hidden></div>
     </header>
     <div id="chat" class="chat" tabindex="0" aria-label="Messages"></div>
+    <div id="quick" class="quick" hidden></div>
     <form id="composer" class="composer">
       <label for="prompt" class="sr">Describe your game or a change</label>
       <textarea id="prompt" rows="3" placeholder="Describe your game or a change"></textarea>
@@ -31,12 +33,14 @@
         <button role="tab" data-pane="world" aria-selected="true">World</button>
         <button role="tab" data-pane="scripts" aria-selected="false">Scripts</button>
       </div>
-      <div class="actions"><button id="undoBtn" class="secondary">Undo</button><a id="fileBtn" class="secondary" download>Download</a><button id="publishBtn" class="primary">Publish</button></div>
+      <div class="actions"><button id="undoBtn" class="secondary" title="Undo (Ctrl+Z)">Undo</button><button id="redoBtn" class="secondary" title="Redo (Ctrl+Y)">Redo</button><a id="fileBtn" class="secondary" download>Download</a><button id="publishBtn" class="primary">Publish</button></div>
     </div>
+    <div id="views" class="views" aria-label="View"><button data-view="home" title="Back to the starting view">Reset view</button><button data-view="top" title="Look from straight above">Top</button><button data-view="spin" aria-pressed="false" title="Turn slowly">Spin</button><button data-view="photo" title="Save a picture of the map">Photo</button><button data-view="check" title="Practice run, checklist and popular games">Play test</button><button data-view="shop" title="Game passes and products">Shop</button></div>
     <div id="picked" class="picked" hidden></div>
     <button id="problemsBtn" class="problems" hidden></button>
     <div id="nogl" class="nogl" hidden>This browser cannot show the 3D view. Building, downloading and publishing still work.</div>
-    <div id="scripts" class="scripts" hidden><nav id="scriptList" aria-label="Scripts"></nav><div class="editor"><div class="editor-top"><span id="scriptPath"></span><button id="saveScript" class="secondary" disabled>Save script</button></div><textarea id="scriptText" spellcheck="false" aria-label="Script text"></textarea></div></div>
+    <div id="scripts" class="scripts" hidden><div class="script-side"><button id="newScript" class="secondary">New script</button><nav id="scriptList" aria-label="Scripts"></nav></div><div class="editor"><div class="editor-top"><span id="scriptPath"></span><span class="editor-actions"><button id="copyScript" class="secondary">Copy</button><button id="dropScript" class="secondary danger">Delete</button><button id="saveScript" class="secondary" disabled>Save script</button></span></div><div class="code"><pre id="lineNumbers" aria-hidden="true">1</pre><textarea id="scriptText" spellcheck="false" wrap="off" aria-label="Script text"></textarea></div></div></div>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
   </section>
 </main>
 <dialog id="dialog"></dialog>

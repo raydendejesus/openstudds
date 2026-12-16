@@ -7,6 +7,8 @@ import { newProject, runAction } from '../lib/project.js';
 import { toRbxlx, rotationMatrix, attributesToBase64 } from '../lib/rbxlx.js';
 import { placeIdFrom } from '../lib/roblox.js';
 import { startMock, SCRIPT_GOOD } from './mock.js';
+import { playTest, review } from '../lib/playtest.js';
+import { setShop, shopItems, missingRewards } from '../lib/shop.js';
 
 test('script checker accepts good Luau', () => {
   for (const s of ['local x: number = 1 x += 2', 'for i, v in {1,2} do if v > 1 then continue end end', 'local s = `a {1 + 1} b {"c"}`', 'type T = {[string]: number?} export type U<T...> = (T...) -> ()', 'local a = if x then 1 elseif y then 2 else 3', 'local f = function<T>(a: T, ...: number): (T, number) return a, 1 end', 'a.b["c"]:d"x".e = 1', 'const A = 5', 'continue = 5', 'return', 'repeat local z = 1 until z == 1', 'local t = {1; 2, a = 3, ["b"] = 4,}', '--[==[ x ]] ]==] print("ok")', 'local n = 0xFF_FF + 1e-5 + .5 // 2', 'x = y :: any', '@native function f() end', 'local v: Array<Array<number>>= {}'])
@@ -32,20 +34,20 @@ test('odd input from an AI is refused or repaired, never crashes', () => {
 
 async function app(env) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')), port = 20000 + Math.floor(Math.random() * 20000);
-  const p = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, TINKERLOT_HOME: home, TINKERLOT_NO_OPEN: '1', PORT: String(port), ...env }, stdio: ['ignore', 'pipe', 'inherit'] }); await once(p.stdout, 'data');
-  const origin = `http://localhost:${port}`; const call = async (m, u, b) => { const r = await fetch(origin + '/api' + u, { method: m, headers: { 'x-tinkerlot': '1', 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+  const p = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, OPENSTUDDS_HOME: home, OPENSTUDDS_NO_OPEN: '1', PORT: String(port), ...env }, stdio: ['ignore', 'pipe', 'inherit'] }); await once(p.stdout, 'data');
+  const origin = `http://localhost:${port}`; const call = async (m, u, b) => { const r = await fetch(origin + '/api' + u, { method: m, headers: { 'x-openstudds': '1', 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
   const buildGame = async (id, text) => { assert.equal((await call('POST', `/games/${id}/build`, { text })).status, 200); const r = await fetch(`${origin}/api/games/${id}/events`); const t = await r.text(); return t.split('\n\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5))); };
   return { call, buildGame, origin, port, home, stop: () => { p.kill(); fs.rmSync(home, { recursive: true, force: true }); } };
 }
 test('build, fix its own mistake, sign in, publish', async () => {
-  const mock = await startMock(), a = await app({ TINKERLOT_ANTHROPIC_URL: mock.url, TINKERLOT_ROBLOX_URL: mock.url });
+  const mock = await startMock(), a = await app({ OPENSTUDDS_ANTHROPIC_URL: mock.url, OPENSTUDDS_ROBLOX_URL: mock.url });
   try {
     let r = await a.call('POST', '/settings/ai/check', { provider: 'anthropic', key: 'wrong' }); assert.match(r.body.error, /did not accept this key/);
     r = await a.call('POST', '/settings/ai/check', { provider: 'anthropic', key: 'good-key' }); assert.equal(r.body.suggested, 'claude-sonnet-5-5');
     r = await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5', maxOutput: 128000 }); assert.ok(!JSON.stringify(r.body).includes('good-key'));
     const g = (await a.call('POST', '/games', {})).body; const ev = await a.buildGame(g.id, 'lighthouse'); assert.equal(ev.at(-1).kind, 'ok', JSON.stringify(ev.at(-1)));
     const v = (await a.call('GET', `/games/${g.id}`)).body; assert.equal(v.name, 'Lamp Keeper'); assert.equal(v.problems.length, 0); assert.equal(v.scripts.find((s) => s.path.endsWith('Race')).source, SCRIPT_GOOD); assert.ok(v.parts.length > 50);
-    const second = mock.log.filter((l) => l.path === '/v1/messages')[1].body; assert.equal(second.messages[1].content[0].signature, 'sig0'); assert.equal(second.messages[2].content[0].tool_use_id, second.messages[1].content.find((b) => b.type === 'tool_use').id);
+    const second = mock.log.filter((l) => l.path === '/v1/messages')[1].body; assert.equal(second.messages[1].content[0].signature, 'sig0'); assert.ok(mock.log.some((l) => l.body && JSON.stringify(l.body).includes('"media_type":"image/png"')), 'the AI was shown a picture'); assert.equal(second.messages[2].content[0].tool_use_id, second.messages[1].content.find((b) => b.type === 'tool_use').id);
 
     r = await a.call('POST', `/games/${g.id}/publish`, { place: '123456', replace: true }); assert.match(r.body.error, /Connect your Roblox/);
     await a.call('POST', '/settings/roblox/app', { clientId: '1234567890', clientSecret: 'app-secret' });
@@ -65,7 +67,7 @@ test('works with an OpenAI-style service', async () => {
   try {
     let r = await a.call('POST', '/settings/ai/check', { provider: 'other', url: mock.url + '/oai' }); assert.deepEqual(r.body.models.map((m) => m.id), ['local-builder']);
     await a.call('POST', '/settings/ai', { provider: 'other', url: mock.url + '/oai', model: 'local-builder' }); const g = (await a.call('POST', '/games', {})).body, ev = await a.buildGame(g.id, 'x'); assert.equal(ev.at(-1).kind, 'ok', JSON.stringify(ev.at(-1)));
-    const b = mock.log.filter((l) => l.path.endsWith('completions'))[1].body; assert.equal(b.messages[2].tool_calls[0].extra_content.google.thought_signature, 'keepme'); assert.equal(b.messages[3].role, 'tool');
+    const b = mock.log.filter((l) => l.path.endsWith('completions'))[1].body; assert.equal(b.messages[2].tool_calls[0].extra_content.google.thought_signature, 'keepme'); assert.equal(b.messages[3].role, 'tool'); assert.ok(mock.log.some((l) => l.body && JSON.stringify(l.body).includes('data:image/png;base64,')), 'the AI was shown a picture');
     r = await a.call('POST', '/settings/ai/check', { provider: 'other', url: 'http://example.com/v1' }); assert.equal(r.status, 400);
   } finally { a.stop(); mock.close(); }
 });
@@ -73,8 +75,61 @@ test('other websites cannot use the local server', async () => {
   const a = await app({});
   try {
     assert.equal((await fetch(a.origin + '/api/games', { method: 'POST', body: '{}' })).status, 403);
-    assert.equal((await fetch(a.origin + '/api/games', { method: 'POST', headers: { 'x-tinkerlot': '1', origin: 'https://evil.example' }, body: '{}' })).status, 403);
-    const status = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/api/settings', headers: { host: 'evil.example' } }, (r) => ok(r.statusCode))); assert.equal(status, 403);
-    const st = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/..%2f..%2fserver.js', headers: { host: `localhost:${a.port}` } }, (r) => ok(r.statusCode))); assert.equal(st, 404);
+    assert.equal((await fetch(a.origin + '/api/games', { method: 'POST', headers: { 'x-openstudds': '1', origin: 'https://evil.example' }, body: '{}' })).status, 403);
+    const status = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/api/settings', headers: { host: 'evil.example' } }, (r) => r.resume().on('end', () => ok(r.statusCode)))); assert.equal(status, 403);
+    const st = await new Promise((ok) => http.get({ host: '127.0.0.1', port: a.port, path: '/..%2f..%2fserver.js', headers: { host: `localhost:${a.port}` } }, (r) => r.resume().on('end', () => ok(r.statusCode)))); assert.equal(st, 404);
   } finally { a.stop(); }
+});
+
+test('backdoor code is caught, and ordinary code is not', () => {
+  const g = newProject();
+  for (const s of ['loadstring("x")()', 'local e = getfenv()', 'require(123456)', 'require(tonumber("5"))']) assert.match(runAction(g, 'write_script', { path: 'ServerScriptService/A', type: 'Script', source: s }), /Unsafe code/, s);
+  assert.match(runAction(g, 'write_script', { path: 'ServerScriptService/A', type: 'Script', source: '-- loadstring\nlocal m = require(script.Parent.B)\nprint("getfenv")' }), /Syntax is fine/);
+});
+test('redo, edit, copy, back up and import', async () => {
+  const a = await app({});
+  try {
+    const g = (await a.call('POST', '/games', {})).body, u = `/games/${g.id}`;
+    let r = await a.call('PUT', `${u}/script`, { create: true, type: 'Script', path: 'ServerScriptService/New' }); assert.equal(r.body.scripts.length, 1);
+    r = await a.call('PUT', `${u}/script`, { create: true, type: 'Script', path: 'ServerScriptService/New' }); assert.equal(r.status, 409);
+    r = await a.call('PUT', `${u}/script`, { create: true, type: 'Script', path: 'Nowhere/X' }); assert.equal(r.status, 400);
+    r = await a.call('POST', `${u}/undo`); assert.equal(r.body.scripts.length, 0); assert.ok(r.body.canRedo);
+    r = await a.call('POST', `${u}/redo`); assert.equal(r.body.scripts.length, 1);
+    r = await a.call('DELETE', `${u}/script`, { path: 'ServerScriptService/New' }); assert.equal(r.body.scripts.length, 0);
+    await a.call('POST', `${u}/undo`);
+    r = await a.call('POST', `${u}/duplicate`); assert.equal(r.body.scripts.length, 1); assert.notEqual(r.body.id, g.id);
+    const backup = await (await fetch(`${a.origin}/api${u}/backup`)).json();
+    r = await a.call('POST', '/import', { backup }); assert.equal(r.status, 200); assert.equal(r.body.parts.length, 2); assert.equal(r.body.scripts.length, 1);
+    r = await a.call('POST', '/import', { backup: { openstudds: 1, tree: { 'Workspace/X': { class: '__proto__', props: {} } } } }); assert.equal(r.status, 400);
+    r = await a.call('POST', '/import', { backup: { hello: 1 } }); assert.equal(r.status, 400);
+  } finally { a.stop(); }
+});
+
+test('practice run finds what cannot be reached', () => {
+  const g = newProject();
+  runAction(g, 'add_parts', { parent: 'Workspace/Course', parts: [{ name: 'Step', position: [12, 5, 0], size: [6, 1, 6], color: '#888888' }, { name: 'Finish', position: [22, 10, 0], size: [6, 1, 6], color: '#888888' }] });
+  assert.ok(playTest(g.tree).ok, playTest(g.tree).summary);
+  runAction(g, 'add_parts', { parent: 'Workspace/Course', parts: [{ name: 'Crown', position: [22, 60, 0], size: [4, 1, 4], color: '#FFD700' }] });
+  assert.match(playTest(g.tree).summary, /Could NOT reach.*Crown/);
+  assert.ok(review(g.tree).score < review(g.tree).of);
+});
+test('shop code is valid, keeps your ids, and ignores ids from the AI', () => {
+  const g = newProject();
+  setShop(g, [{ key: 'DoubleCoins', kind: 'GamePass', name: 'Double "coins" \\ more', id: 999 }]);
+  assert.equal(shopItems(g.tree)[0].id, 0, 'an AI cannot choose where money goes');
+  for (const t of Object.values(g.tree)) if (t.source !== undefined) assert.equal(checkLuau(t.source), null, t.source);
+  assert.deepEqual(missingRewards(g.tree), ['DoubleCoins']);
+  setShop(g, [{ ...shopItems(g.tree)[0], id: 1234 }], { fromPerson: true });
+  setShop(g, [{ key: 'DoubleCoins', kind: 'GamePass', name: 'Double coins' }]);
+  assert.equal(shopItems(g.tree)[0].id, 1234);
+});
+test('compares with popular games and saves the shop', async () => {
+  const mock = await startMock(), a = await app({ OPENSTUDDS_ROBLOX_URL: mock.url });
+  try {
+    const u = `/games/${(await a.call('POST', '/games', {})).body.id}`;
+    let r = await a.call('POST', `${u}/compare`, { search: 'tower' }); assert.equal(r.body.games[0].liked, 90); assert.equal(r.body.games[0].about, 'Climb high');
+    r = await a.call('PUT', `${u}/shop`, { items: [{ name: 'Speed boost', kind: 'Product', id: 77 }] }); assert.equal(r.body.scripts.length, 4);
+    r = await a.call('GET', `${u}/shop`); assert.equal(r.body.items[0].id, 77);
+    r = await a.call('GET', `${u}/check`); assert.ok(r.body.review.of > 5 && r.body.run.summary);
+  } finally { a.stop(); mock.close(); }
 });
