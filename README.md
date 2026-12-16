@@ -7,7 +7,8 @@ OpenStudds is not affiliated with Roblox.
 ## What it does
 
 - **Builds from plain words.** Ask for a game, then ask for changes.
-- **The AI sees its own work.** It gets a picture of the map from an angle and from above, and fixes what looks wrong.
+- **The AI sees its own work.** It gets a picture of the map, or a close-up of one model, and fixes what looks wrong.
+- **Real shapes, not just blocks.** The AI models cars, trees, furniture and more from side outlines, smooth cross-sections, spun profiles and pipes, then copies and recolors them. No mesh uploads are needed.
 - **Rates itself.** After building, a strict second pass compares what you asked for with what was delivered, scores it against popular games, and fixes the flaws. It stops when it measures up, stops getting better, or reaches your round limit. Each round uses more AI credit; untick **Keep improving** to skip it.
 - **Play test.** A practice run walks and jumps from the spawn and reports goals that cannot be reached. A checklist shows what the game is still missing.
 - **Compare.** Look at popular games like yours (players, likes, descriptions) to see how yours measures up.

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http';
 import { spawn } from 'node:child_process'; import { once } from 'node:events';
 import { checkLuau } from '../lib/luau.js';
-import { newProject, runAction } from '../lib/project.js';
+import { newProject, runAction, outline } from '../lib/project.js';
+import { addModel, copyModel, triangle, earClip } from '../lib/model.js';
 import { toRbxlx, rotationMatrix, attributesToBase64 } from '../lib/rbxlx.js';
 import { placeIdFrom } from '../lib/roblox.js';
 import { startMock, SCRIPT_GOOD } from './mock.js';
@@ -142,4 +143,50 @@ test('self-review can be switched off', async () => {
     await (await fetch(`${a.origin}/api/games/${g.id}/events`)).text();
     assert.equal(mock.state.ratings, 0); assert.equal((await a.call('GET', `/games/${g.id}`)).body.chat.at(-1).report, undefined);
   } finally { a.stop(); mock.close(); }
+});
+
+test('modelled shapes are cut into wedges that land exactly on the outline', () => {
+  // Every corner of each wedge's side face must rebuild the triangle it came from.
+  for (const tri of [[[0, 0, 0], [8, 0, 0], [2, 5, 0]], [[1, 2, 3], [-4, 7, 1], [5, -2, 9]], [[0, 0, 0], [0, 6, 0], [0, 0, 4]], [[0, 0, 0], [3, 0, 0], [3, 0, 7]]]) {
+    let area = 0;
+    for (const w of triangle(...tri, 1)) {
+      const m = rotationMatrix(w.rot), [, h, d] = w.size;
+      const corners = [[0, -h / 2, -d / 2], [0, -h / 2, d / 2], [0, h / 2, d / 2]].map((v) => [0, 1, 2].map((r) => w.pos[r] + m[r * 3] * v[0] + m[r * 3 + 1] * v[1] + m[r * 3 + 2] * v[2]));
+      area += (h * d) / 2;
+      const [a, b, c] = tri, u = b.map((x, i) => x - a[i]), v = c.map((x, i) => x - a[i]);
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n);
+      for (const p of corners) assert.ok(Math.abs(p.reduce((s, x, i) => s + (x - a[i]) * n[i], 0) / l) < 0.01, 'corner is off the plane');
+      assert.ok(tri.some((t) => corners.some((p) => Math.hypot(...p.map((x, i) => x - t[i])) < 0.01)), 'wedge touches a corner of the triangle');
+      if (Math.abs(area - l / 2) < 0.01) area = l / 2;
+    }
+    const [a, b, c] = tri, u = b.map((x, i) => x - a[i]), v = c.map((x, i) => x - a[i]);
+    assert.ok(Math.abs(area - Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2) < 0.01, 'wedges cover the triangle');
+  }
+  const arch = [[0, 0], [1, 0], [1.5, 1], [2.5, 1], [3, 0], [4, 0], [4, 2], [0, 2]];
+  const sum = earClip(arch).reduce((s, [a, b, c]) => s + Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2, 0);
+  assert.ok(Math.abs(sum - 6.5) < 1e-9, `area ${sum}`);
+  assert.throws(() => earClip([[0, 0], [2, 2], [2, 0], [0, 2]]), /crosses itself/);
+});
+test('models are built, rebuilt, copied, recolored and summed up', () => {
+  const g = newProject(), path = 'Workspace/Map/Car';
+  const car = { path, position: [20, 0, 0], pieces: [
+    { kind: 'extrude', color: '#CC2222', width: 6, outline: [[-7, 1], [-3, 1], [-2, 2], [2, 2], [3, 1], [7, 1], [6, 4], [-6, 4]] },
+    { kind: 'cylinder', name: 'Wheel', color: '#111111', size: [1, 2.4, 2.4], at: [3.2, 1.2, 4.5], mirror_x: true },
+    { kind: 'lathe', color: '#FFFFFF', profile: [[1, 4], [0.5, 5], [0, 6]], sides: 8 },
+    { kind: 'loft', color: '#88CCFF', mirror_points: true, sections: [{ z: 0, points: [[0, 4], [2, 4], [0, 5]] }, { z: 2, points: [[0, 4], [1.5, 4], [0, 4.6]] }] },
+    { kind: 'tube', color: '#333333', path: [[0, 4, -5], [0, 6, -5], [2, 6, -5]] },
+    { kind: 'nonsense', color: '#000000' },
+  ] };
+  assert.match(addModel(g, car), /Modelled .*Problems: piece 6/s);
+  const count = () => Object.keys(g.tree).filter((p) => p.startsWith(path + '/')).length, first = count(); assert.ok(first > 20);
+  g.tree[`${path}/Honk`] = { class: 'Sound', props: {} };
+  assert.match(addModel(g, car), /Rebuilt/); assert.equal(count(), first + 1); assert.ok(g.tree[`${path}/Honk`], 'other things in the model stay');
+  assert.equal(g.tree[`${path}/Wheel`].props.Position[0], 23.2); assert.equal(g.tree[`${path}/Wheel2`].props.Position[0], 16.8);
+  assert.match(copyModel(g, { from: path, copies: [{ name: 'Blue', position: [50, 0, 0], turn: 90, colors: [['#CC2222', '#2244CC']] }] }), /Copied .*Blue/);
+  const blue = Object.entries(g.tree).filter(([p]) => p.startsWith('Workspace/Map/Blue/'));
+  assert.equal(blue.length, count()); assert.ok(blue.some(([, t]) => t.props.Color === '#2244CC') && !blue.some(([, t]) => t.props.Color === '#CC2222'));
+  const text = outline(g.tree); assert.match(text, /Workspace\/Map\/Car \(Model, \d+ parts\)/); assert.ok(!text.includes('Car/Wheel'));
+  assert.ok(outline(g.tree, path).includes('Car/Wheel'), 'looking at a model lists its parts');
+  assert.ok(toRbxlx(g).includes('<Item class="WedgePart"'));
+  assert.throws(() => addModel(g, { path: 'Workspace/Lot', position: [0, 0, 0], pieces: car.pieces }), /already a Part/);
 });
