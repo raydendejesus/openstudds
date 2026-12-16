@@ -1,4 +1,5 @@
 # Secrets and local data (keys are normally kept in ~/.tinkerlot, never commit it)
+.openstudds/
 .tinkerlot/
 settings.json
 .env
