@@ -17,6 +17,7 @@ OpenStudds is not affiliated with Roblox.
 - **Show it.** Attach, paste or drop photos, or send a picture of your own 3D view, so the AI sees what you see. It takes its own photos from a player's eye level to check its work.
 - **Delete by hand.** Click something in the 3D view and press Delete. The AI is told what you removed and leaves it out. Undo brings it back.
 - **Stop any time.** Press Stop, or type "stop" or "stop this job".
+- **Big maps.** Ask for any size. Ground wider than one Roblox part (2,048 studs) is laid as tiles, and there is room for 100,000 objects.
 - **Your tools.** 3D view (W A S D to fly, E or Space up, Q down, Shift faster, right-drag to look around), script editor, undo and redo, copies, backup files, dark mode.
 
 ## Start it

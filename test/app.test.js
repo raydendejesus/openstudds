@@ -293,3 +293,15 @@ test('things deleted by hand are reported to the AI until they come back', async
     assert.ok(mock.log.some((l) => l.body?.tools?.[0]?.name === 'rate_game' && JSON.stringify(l.body.messages[0]).includes('deleted these by hand')), 'the reviewer knows too');
   } finally { a.stop(); mock.close(); }
 });
+
+test('a map can be far bigger than one Roblox part, and stays walkable', () => {
+  const g = newProject(); runAction(g, 'delete', { path: 'Workspace/Lot' });
+  assert.match(runAction(g, 'add_parts', { parent: 'Workspace/Map', parts: [{ name: 'Ground', position: [0, -0.5, 0], size: [10000, 1, 6000], color: '#557744' }] }), /Added 15 parts/);
+  const tiles = Object.entries(g.tree).filter(([p]) => p.startsWith('Workspace/Map/Ground')).map(([, t]) => t.props);
+  const edge = (k, side) => tiles.reduce((n, t) => (side > 0 ? Math.max : Math.min)(n, t.Position[k] + side * t.Size[k] / 2), -side * Infinity);
+  assert.deepEqual([edge(0, -1), edge(0, 1), edge(2, -1), edge(2, 1)], [-5000, 5000, -3000, 3000]); assert.ok(tiles.every((t) => t.Size.every((n) => n <= 2048)));
+  assert.match(runAction(g, 'set_properties', { path: 'Workspace/Map/Ground', properties: { Size: [5000, 1, 10] } }), /cut to that/); assert.equal(g.tree['Workspace/Map/Ground'].props.Size[0], 2048);
+  assert.match(runAction(g, 'add_parts', { parent: 'Workspace/Map', parts: [{ name: 'Pole', shape: 'Cylinder', position: [0, 5, 0], size: [3000, 2, 2], color: '#FFFFFF' }] }), /cut to 2048/);
+  assert.match(runAction(g, 'add_parts', { parent: 'Workspace/Woods', parts: [{ name: 'Tree', position: [-2500, 5, -2500], size: [2, 10, 2], color: '#2E6B30', repeat: { count: [50, 1, 60], step: [80, 0, 60] } }, { name: 'Crate', position: [-2500, 5, 2000], size: [2, 2, 2], color: '#885522', repeat: { count: [50, 1, 40], step: [80, 0, 10] } }] }), /Added 5000 parts/);
+  assert.ok(playTest(g.tree).summary.includes('can reach'));
+});

@@ -95,7 +95,7 @@ const routes = [
     const url = b.provider === 'other' ? safeUrl(b.url) : undefined, same = cur.provider === b.provider && cur.url === url;
     s.ai = { provider: b.provider, url, key: String(b.key || '').trim() || (same ? cur.key : '') || '', model: String(b.model), maxOutput: Number(b.maxOutput) || null };
     if (!s.ai.key && b.provider !== 'other') { s.ai = cur; throw new HttpError(400, 'Paste your key first.'); }
-    if (b.maxSteps) s.maxSteps = Math.max(5, Math.min(150, Math.round(Number(b.maxSteps)) || 40));
+    if (b.maxSteps) s.maxSteps = Math.max(5, Math.min(500, Math.round(Number(b.maxSteps)) || 40));
     if (b.rounds !== undefined && b.rounds !== '') s.rounds = Math.max(0, Math.min(10, Math.round(Number(b.rounds)) || 0));
     saveSettings(); return settingsView();
   }],
@@ -222,7 +222,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="backup.openstudds.json"; filename*=UTF-8''${encodeURIComponent(name)}` }); res.end(JSON.stringify(backupOf(g))); return;
     }
     if (url.pathname.startsWith('/api/')) {
-      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req, url.pathname === '/api/import' || url.pathname.endsWith('/build') ? 2.4e7 : 2e6))); }
+      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req, url.pathname === '/api/import' ? 2e8 : url.pathname.endsWith('/build') ? 2.4e7 : 2e6))); }
       throw new HttpError(404, 'Not found.');
     }
     let name; try { name = decodeURIComponent(url.pathname); } catch { throw new HttpError(400, 'That address could not be read.'); }

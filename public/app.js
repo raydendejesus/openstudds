@@ -207,7 +207,7 @@ $('#gamesBtn').addEventListener('click', attempt(async () => {
 }));
 $('#importFile').addEventListener('change', attempt(async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  if (file.size > 1.5e7) throw new Error('That file is too large to be a backup.');
+  if (file.size > 1.5e8) throw new Error('That file is too large to be a backup.');
   let backup; try { backup = JSON.parse(await file.text()); } catch { throw new Error('That is not an OpenStudds backup file.'); }
   const g = await api('POST', '/import', { backup }); await openGame(g.id); toast('Backup opened');
 }));
@@ -311,7 +311,7 @@ function deleteDialog(g) {
 
 function aiDialog() {
   const a = settings.ai; let pick = a.provider || 'anthropic', models = null; const err = errLine(), body = h('div'), save = h('button', { className: 'primary' });
-  const steps = h('input', { type: 'number', min: 5, max: 150, value: settings.maxSteps }), rounds = h('input', { type: 'number', min: 0, max: 10, value: settings.rounds }); let key, url, sel;
+  const steps = h('input', { type: 'number', min: 5, max: 500, value: settings.maxSteps }), rounds = h('input', { type: 'number', min: 0, max: 10, value: settings.rounds }); let key, url, sel;
   const drawBody = () => {
     const p = settings.providers.find((x) => x.id === pick), has = a.provider === pick && a.hasKey; models = null; err.textContent = '';
     key = secret({ placeholder: has ? 'Saved. Paste a new one to replace it' : 'Paste your key' }); url = h('input', { type: 'url', placeholder: 'http://localhost:11434/v1', value: a.provider === 'other' ? a.url || '' : '' });

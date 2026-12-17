@@ -25,7 +25,7 @@ export class World {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(42, 1, .5, 6000);
-    this.controls = new OrbitControls(this.camera, canvas); this.controls.maxPolarAngle = ORBIT_LIMIT; this.controls.mouseButtons.RIGHT = null; this.controls.enableDamping = !still; this.controls.maxDistance = 2500;
+    this.controls = new OrbitControls(this.camera, canvas); this.controls.maxPolarAngle = ORBIT_LIMIT; this.controls.mouseButtons.RIGHT = null; this.controls.enableDamping = !still; this.controls.maxDistance = 2500; this.reach = 0;
     this.controls.addEventListener('change', () => this.draw());
     this.sky = new THREE.HemisphereLight('#dff1fb', '#8aa07a', 1.7); this.sun = new THREE.DirectionalLight('#fff3d6', 2.3); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -.0006; this.sun.shadow.normalBias = .12;
     this.scene.add(this.sky, this.sun, this.sun.target);
@@ -62,7 +62,7 @@ export class World {
     const ahead = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize(), side = new THREE.Vector3(-ahead.z, 0, ahead.x);
     const move = ahead.multiplyScalar(f).addScaledVector(side, s); move.y = Math.sign(u);
     // Faster the higher you are, so crossing a big map is quick and close-up moves stay gentle.
-    const speed = THREE.MathUtils.clamp(Math.abs(this.camera.position.y), 30, 220) * (this.fast ? 3 : 1);
+    const speed = THREE.MathUtils.clamp(Math.abs(this.camera.position.y), 30, 600) * (this.fast ? 3 : 1);
     move.normalize().multiplyScalar(speed * seconds); this.camera.position.add(move); this.controls.target.add(move);
   }
   aim(dir) { if (!this.center) return; this.controls.maxPolarAngle = ORBIT_LIMIT; this.controls.target.copy(this.center); this.camera.position.copy(this.center).add(dir.clone().multiplyScalar(this.r * 1.75)); this.controls.update(); this.draw(); }
@@ -113,7 +113,7 @@ export class World {
   }
   show(parts, lighting, fresh) {
     for (const m of this.meshes) { this.scene.remove(m); m.material.dispose(); m.dispose(); } this.meshes = []; this.falling = [];
-    const sky = this.mood(lighting || {}), groups = new Map(), box = new THREE.Box3(), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+    const sky = this.mood(lighting || {}), groups = new Map(), box = new THREE.Box3(), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3(), all = new THREE.Box3();
     for (const p of parts) { if (p.t >= 1) continue; const look = LOOK[p.m] || 'plain', key = `${kindOf(p)}|${look}|${p.t ? p.t.toFixed(2) : 0}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(p); }
     const added = []; const now = performance.now();
     for (const [key, list] of groups) {
@@ -124,7 +124,7 @@ export class World {
         e.set(...(p.r || [0, 0, 0]).map(THREE.MathUtils.degToRad), 'YXZ'); q.setFromEuler(e);
         const z = p.s === 'Ball' ? Array(3).fill(Math.min(...p.z)) : p.s === 'Cylinder' ? [p.z[0], Math.min(p.z[1], p.z[2]), Math.min(p.z[1], p.z[2])] : p.z;
         M.compose(p3.set(...p.p), q, s3.set(...z)); mesh.setMatrixAt(i, M); mesh.setColorAt(i, new THREE.Color(p.k));
-        const big = Math.max(...p.z); if (big < 300) { const k = new THREE.Vector3().setScalar(big * .5); box.expandByPoint(p3.clone().add(k)); box.expandByPoint(p3.clone().sub(k)); }
+        const big = Math.max(...p.z); all.expandByPoint(p3.clone().addScalar(big * .5)); all.expandByPoint(p3.clone().addScalar(-big * .5)); if (big < 300) { const k = new THREE.Vector3().setScalar(big * .5); box.expandByPoint(p3.clone().add(k)); box.expandByPoint(p3.clone().sub(k)); }
         if (!fresh && !still && !this.known.has(p.id)) added.push({ mesh, i, m: M.clone(), y: p.p[1] });
       });
       mesh.frustumCulled = false; this.scene.add(mesh); this.meshes.push(mesh);
@@ -135,9 +135,12 @@ export class World {
     if (box.isEmpty()) box.expandByPoint(new THREE.Vector3());
     const ball = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(45, ball.radius * .8) * Math.max(1, .95 / this.camera.aspect);
     this.center = ball.center.clone();
-    this.scene.fog = new THREE.Fog(sky, r * 6, r * 16);
+    // How far the whole map stretches, big ground and sea included, so all of it can be seen.
+    const reach = all.isEmpty() ? 0 : all.getSize(new THREE.Vector3()).length();
+    this.controls.maxDistance = Math.max(2500, reach * 1.5); this.camera.far = Math.max(6000, r * 30, this.controls.maxDistance * 3); this.camera.updateProjectionMatrix();
+    this.scene.fog = new THREE.Fog(sky, Math.max(r * 6, reach * 2), Math.max(r * 16, reach * 5));
     this.sun.position.copy(ball.center).add(new THREE.Vector3(.55, 1, .35).multiplyScalar(r * 2)); this.sun.target.position.copy(ball.center); const c = this.sun.shadow.camera; Object.assign(c, { left: -r * 1.2, right: r * 1.2, top: r * 1.2, bottom: -r * 1.2, near: 1, far: r * 5 }); c.updateProjectionMatrix();
-    if (fresh || Math.abs(r - (this.r || 0)) > (this.r || 1) * .3) { const aim = ball.center; this.controls.maxPolarAngle = ORBIT_LIMIT; this.controls.target.copy(aim); this.camera.position.copy(aim).add(new THREE.Vector3(.85, .72, 1.1).multiplyScalar(r * 1.75)); this.r = r; this.camera.far = Math.max(6000, r * 30); this.camera.updateProjectionMatrix(); }
+    if (fresh || Math.abs(r - (this.r || 0)) > (this.r || 1) * .3) { const aim = ball.center; this.controls.maxPolarAngle = ORBIT_LIMIT; this.controls.target.copy(aim); this.camera.position.copy(aim).add(new THREE.Vector3(.85, .72, 1.1).multiplyScalar(r * 1.75)); this.r = r; }
     this.draw();
   }
   pick(ev) {
