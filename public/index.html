@@ -22,6 +22,8 @@
     <form id="composer" class="composer">
       <label for="prompt" class="sr">Describe your game or a change</label>
       <textarea id="prompt" rows="3" placeholder="Describe your game or a change"></textarea>
+      <div id="attached" class="attached" hidden></div>
+      <div class="row attach"><button type="button" id="addPhoto" class="secondary" title="Add pictures for the AI to look at. You can also paste or drop them.">Add photo</button><button type="button" id="addView" class="secondary" title="Send the AI a picture of what you see in the 3D view">Add my view</button><input id="photoFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div>
       <div class="row"><label class="improve" title="After building, rate the result against popular games and fix the flaws. Uses more AI credit."><input type="checkbox" id="improve" checked> Keep improving</label><span id="meter" class="meter"></span><button type="button" id="stopBtn" class="secondary" hidden>Stop</button><button id="sendBtn" class="primary">Build</button></div>
     </form>
   </section>

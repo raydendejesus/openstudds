@@ -10,6 +10,8 @@ import { toRbxlx, rotationMatrix, attributesToBase64 } from '../lib/rbxlx.js';
 import { placeIdFrom } from '../lib/roblox.js';
 import { startMock, SCRIPT_GOOD } from './mock.js';
 import { playTest, review } from '../lib/playtest.js';
+import { isStop } from '../lib/stop.js';
+import { renderPhoto } from '../lib/render.js';
 import { setShop, shopItems, missingRewards } from '../lib/shop.js';
 
 test('script checker accepts good Luau', () => {
@@ -217,4 +219,52 @@ test('changes are summed up, and undo makes an old review out of date', () => {
   const c = changesBetween(before, g.tree); assert.match(c.summary, /added Workspace\/Map\/Crate \(Part, 5 objects\)/); assert.match(c.summary, /changed Workspace\/Lot \(Part\): Color/); assert.ok(c.map && !c.scripts.length);
   assert.equal(changesBetween(g.tree, g.tree).count, 0);
   const report = { requirements: [], flaws: [] }; assert.equal(lastReview([{ role: 'app', report }, { role: 'user', text: 'x' }]), report); assert.equal(lastReview([{ role: 'app', report }, { role: 'app', kind: 'note' }]), null);
+});
+
+test('telling it to stop is not mistaken for a request that mentions stopping', () => {
+  for (const s of ['stop', 'STOP!!', 'stop this job', 'please stop the job now', "hey stop what you're doing", 'cancel', 'claud stop', 'can you stop this job', 'i said stop']) assert.ok(isStop(s), s);
+  for (const s of ['add a stop sign', 'stop the cars clipping into the floor', 'make the lava stop rising', "don't stop", 'the end', 'make a bus stop']) assert.ok(!isStop(s) && !isStop(s, s !== 'make the lava stop rising'), s);
+  for (const s of ['stop, that is wrong, make it red', 'stop this job i changed my mind']) assert.ok(isStop(s, true) && !isStop(s), s);
+  for (const s of ['do not cancel the build yet', "don't stop the job"]) assert.ok(!isStop(s, true), s);
+});
+test('a photo is taken in perspective, even from inside or facing straight down', () => {
+  const g = newProject();
+  const png = (r) => assert.equal(Buffer.from(r.image, 'base64').subarray(1, 4).toString(), 'PNG');
+  png(renderPhoto(g.tree)); png(renderPhoto(g.tree, { from: [0, 50, 0], lookAt: [0, 0, 0] })); png(renderPhoto(g.tree, { from: 'here', lookAt: [1] }));
+  assert.match(renderPhoto(g.tree, { path: 'Workspace/Spawn' }).note, /of Workspace\/Spawn/); assert.match(renderPhoto(g.tree, { path: 'Workspace/Nothing' }).note, /nothing visible/);
+});
+test('photos reach the AI, it takes its own, and "stop this job" stops the job', async () => {
+  const mock = await startMock({ delay: 150 }), a = await app({ OPENSTUDDS_ANTHROPIC_URL: mock.url, OPENSTUDDS_ROBLOX_URL: mock.url });
+  try {
+    await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5' });
+    const g = (await a.call('POST', '/games', {})).body, jpeg = Buffer.from([255, 216, 255, 224, 1, 2, 3, 4]).toString('base64');
+    const send = async (body) => a.call('POST', `/games/${g.id}/build`, { review: false, ...body });
+    const finished = async () => (await (await fetch(`${a.origin}/api/games/${g.id}/events`)).text());
+    const chat = async () => (await a.call('GET', `/games/${g.id}`)).body.chat;
+    assert.match((await send({ text: 'x', photos: [{ data: Buffer.from('<svg/>').toString('base64') }] })).body.error, /Only JPG/);
+    assert.match((await send({ text: 'x', photos: Array(5).fill({ data: jpeg }) })).body.error, /up to 4/);
+
+    assert.equal((await send({ text: 'photograph the lot', photos: [{ data: jpeg }] })).status, 200); await finished();
+    const first = mock.log.find((l) => l.body).body.messages[0].content;
+    assert.ok(first.some((c) => c.type === 'image' && c.source.media_type === 'image/jpeg' && c.source.data === jpeg), 'the AI was sent the photo');
+    let [mine, reply] = (await chat()).slice(-2);
+    const got = await fetch(`${a.origin}/api/photos/${mine.photos[0]}`); assert.equal(got.headers.get('content-type'), 'image/jpeg'); assert.equal(Buffer.from(await got.arrayBuffer()).toString('base64'), jpeg);
+    assert.equal(reply.seen.length, 1); assert.equal((await fetch(`${a.origin}/api/photos/${reply.seen[0]}`)).headers.get('content-type'), 'image/png');
+    assert.equal((await fetch(`${a.origin}/api/photos/..%2Fsettings.json`)).status, 404);
+
+    // A follow-up without new photos still shows the AI the ones being talked about.
+    await send({ text: 'photograph it again' }); await finished();
+    assert.ok(JSON.stringify(mock.log.filter((l) => l.body).at(-1).body.messages[0]).includes(jpeg));
+
+    await send({ text: 'lighthouse' });
+    assert.match((await send({ text: 'add a stop sign' })).body.error, /Still working/);
+    const stop = (await send({ text: 'stop this job' })).body; assert.deepEqual([stop.stopped, stop.wasRunning, stop.keep], [true, true, false]);
+    assert.match(await finished(), /"kind":"stopped"/);
+    [mine, reply] = (await chat()).slice(-2); assert.equal(mine.text, 'stop this job'); assert.equal(reply.kind, 'stopped');
+    const asked = mock.log.filter((l) => l.body).length; await new Promise((ok) => setTimeout(ok, 600)); assert.equal(mock.log.filter((l) => l.body).length, asked, 'nothing more is asked of the AI');
+    // Said when nothing is running, it is answered without spending anything.
+    assert.equal((await send({ text: 'stop' })).body.wasRunning, false); assert.equal(mock.log.filter((l) => l.body).length, asked);
+
+    await a.call('DELETE', `/games/${g.id}`); assert.deepEqual(fs.readdirSync(path.join(a.home, 'photos')), []);
+  } finally { a.stop(); mock.close(); }
 });

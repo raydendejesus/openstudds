@@ -14,6 +14,8 @@ import * as roblox from './lib/roblox.js';
 import { playTest, review } from './lib/playtest.js';
 import { popularGames } from './lib/compare.js';
 import { shopItems, setShop, missingRewards } from './lib/shop.js';
+import { readPhotos, savePhoto, loadPhotos, photoFile, forgetPhotos, TYPE_OF } from './lib/photos.js';
+import { isStop } from './lib/stop.js';
 
 const PORT = Number(process.env.PORT) || 4747;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -41,16 +43,22 @@ const gameView = (g) => ({
   lighting: g.tree.Lighting?.props || {},
 });
 
-function startBuild(g, request, review) {
+// Photos still being talked about: the last ones sent within what the AI can see of the chat.
+const recentPhotos = (chat) => chat.slice(-8).findLast((m) => m.role === 'user' && m.photos?.length)?.photos || [];
+
+function startBuild(g, request, review, photos = []) {
   const ai = getSettings().ai; if (!ai.provider || !ai.model) throw new HttpError(400, 'Add an AI key first.');
   idle(g.id);
-  const job = { events: [], listeners: new Set(), abort: new AbortController(), running: true }; jobs.set(g.id, job);
+  const job = { game: g, events: [], listeners: new Set(), abort: new AbortController(), running: true }; jobs.set(g.id, job);
   const emit = (e) => { job.events.push(e); for (const l of job.listeners) l(e); };
   snapshot(g);
-  g.chat.push({ role: 'user', text: request, at: Date.now() }); saveGame(g);
-  const actions = [];
-  const finish = (text, kind, report) => { g.chat.push({ role: 'app', text, kind, actions, report, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
-  build({ project: g, request, ai: { ...ai }, maxSteps: getSettings().maxSteps, rounds: review ? getSettings().rounds : 0, signal: job.abort.signal, save: () => saveGame(g), emit: (e) => { if (e.type === 'action') actions.push({ text: e.text, ok: e.ok }); emit(e); } })
+  const attached = photos.map(savePhoto), earlier = attached.length ? [] : recentPhotos(g.chat);
+  g.chat.push({ role: 'user', text: request, photos: attached.length ? attached : undefined, at: Date.now() }); saveGame(g);
+  const actions = [], seen = [];
+  // Keeps the last few photos the AI took, so the person can see what it saw.
+  const onPhoto = (png) => { seen.push(savePhoto({ ext: 'png', bytes: Buffer.from(png, 'base64') })); };
+  const finish = (text, kind, report) => { g.chat.push({ role: 'app', text, kind, actions, report, seen: seen.length ? seen.slice(-3) : undefined, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
+  build({ project: g, request, photos: loadPhotos(attached.length ? attached : earlier), earlier: earlier.length > 0, onPhoto, ai: { ...ai }, maxSteps: getSettings().maxSteps, rounds: review ? getSettings().rounds : 0, signal: job.abort.signal, save: () => saveGame(g), emit: (e) => { if (e.type === 'action') actions.push({ text: e.text, ok: e.ok }); emit(e); } })
     .then((r) => finish(r.text, r.finished ? 'ok' : 'limit', r.report))
     .catch((e) => { if (job.abort.signal.aborted) return finish('Stopped. Everything built so far is kept.', 'stopped'); if (!(e instanceof AIError)) console.error(e); finish(e instanceof AIError ? e.message : 'Something went wrong while building. Try again.', 'error'); });
 }
@@ -94,8 +102,22 @@ const routes = [
   ['POST', '/api/games', (_, b) => { const g = newProject(String(b.name || 'Untitled game').slice(0, 50)); saveGame(g); return gameView(g); }],
   ['GET', '/api/games/:id', ([id]) => gameView(game(id))],
   ['PATCH', '/api/games/:id', ([id], b) => { const g = game(id); if (String(b.name || '').trim()) g.name = String(b.name).trim().slice(0, 50); saveGame(g); return gameView(g); }],
-  ['DELETE', '/api/games/:id', ([id]) => { idle(id); deleteGame(id); return { ok: true }; }],
-  ['POST', '/api/games/:id/build', ([id], b) => { const t = String(b.text || '').trim(); if (!t) throw new HttpError(400, 'Describe what you want first.'); const g = game(id); startBuild(g, t.slice(0, 8000), b.review !== false); return { ok: true }; }],
+  ['DELETE', '/api/games/:id', ([id]) => { idle(id); const g = game(id); deleteGame(id); forgetPhotos(g, listGames()); return { ok: true }; }],
+  ['POST', '/api/games/:id/build', ([id], b) => {
+    const t = String(b.text || '').trim().slice(0, 8000), g = game(id), job = jobs.get(id), busy = Boolean(job?.running), sent = readPhotos(b.photos);
+    if (sent.error) throw new HttpError(400, sent.error);
+    // "Stop this job" is an order, not something to build, so it never reaches the AI as a request.
+    if (!sent.list.length && isStop(t, busy)) {
+      const note = { role: 'user', text: t, at: Date.now() };
+      if (busy) { job.game.chat.push(note); job.abort.abort(); }
+      else { g.chat.push(note, { role: 'app', kind: 'stopped', text: 'Nothing is running right now, so there is nothing to stop.', at: Date.now() }); saveGame(g); }
+      // A longer message may hold a new instruction, so the page keeps it in the box.
+      return { ok: true, stopped: true, wasRunning: busy, keep: !isStop(t) };
+    }
+    if (busy) throw new HttpError(409, 'Still working on your last request. Type "stop" or press Stop to end it first.');
+    if (!t && !sent.list.length) throw new HttpError(400, 'Describe what you want first.');
+    startBuild(g, t || 'Look at the photos I attached and use them.', b.review !== false, sent.list); return { ok: true };
+  }],
   ['POST', '/api/games/:id/stop', ([id]) => { jobs.get(id)?.abort.abort(); return { ok: true }; }],
   ['POST', '/api/games/:id/undo', ([id]) => step(id, 'undo', 'Went back to before the last change.')],
   ['POST', '/api/games/:id/redo', ([id]) => step(id, 'redo', 'Brought the change back.')],
@@ -171,6 +193,10 @@ const server = http.createServer(async (req, res) => {
       job.listeners.add(send); const beat = setInterval(() => res.write(': \n\n'), 15000);
       res.on('close', () => { job.listeners.delete(send); clearInterval(beat); }); return;
     }
+    if (req.method === 'GET' && (m = /^\/api\/photos\/(p[a-f0-9]+\.[a-z]+)$/.exec(url.pathname))) {
+      const file = photoFile(m[1]); if (!file) throw new HttpError(404, 'That photo is gone.');
+      res.writeHead(200, { 'content-type': TYPE_OF[m[1].split('.').at(-1)], 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' }); fs.createReadStream(file).pipe(res); return;
+    }
     if (req.method === 'GET' && (m = /^\/api\/games\/(g[a-z0-9]+)\/file$/.exec(url.pathname))) {
       const g = game(m[1]), name = (g.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'game') + '.rbxlx';
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="game.rbxlx"; filename*=UTF-8''${encodeURIComponent(name)}` }); res.end(toRbxlx(g)); return;
@@ -180,7 +206,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="backup.openstudds.json"; filename*=UTF-8''${encodeURIComponent(name)}` }); res.end(JSON.stringify(backupOf(g))); return;
     }
     if (url.pathname.startsWith('/api/')) {
-      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req, url.pathname === '/api/import' ? 2e7 : 2e6))); }
+      for (const [method, re, fn] of routes) { const hit = method === req.method && re.exec(url.pathname); if (hit) return json(res, await fn(hit.slice(1), req.method === 'GET' ? {} : await body(req, url.pathname === '/api/import' || url.pathname.endsWith('/build') ? 2.4e7 : 2e6))); }
       throw new HttpError(404, 'Not found.');
     }
     let name; try { name = decodeURIComponent(url.pathname); } catch { throw new HttpError(400, 'That address could not be read.'); }

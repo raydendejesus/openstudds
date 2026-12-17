@@ -37,6 +37,7 @@ export async function startMock({ delay = 0, port = 0 } = {}) {
       const tool = b.tools?.[0]?.name, asked = JSON.stringify(b.messages[0]);
       const p = tool === 'decide_recheck' ? { calls: [['decide_recheck', asked.includes('tiny') ? { mode: 'none', reason: 'Only a color changed.' } : { mode: 'focused', reason: 'Only the lighting changed.' }]] }
         : tool === 'recheck_game' ? { calls: [['recheck_game', { items: [{ n: 1, result: 'done' }, { asked: 'A warmer sky', result: 'done' }], fixed_flaws: [1], new_problems: [], score: 8, verdict: 'Better.' }]] }
+        : String(b.messages[0].content[0]?.text).split('Request:\n').at(-1).includes('photograph') && !rating ? (n ? { text: 'Looked.', calls: [] } : { calls: [['take_photo', {}]] })
         : rating ? { calls: [['rate_game', { score: state.ratings++ ? 8 : 5, bar: 8, verdict: 'Close.', requirements: [{ asked: 'A lighthouse', result: 'done' }], flaws: ['The sea is bare'] }]] } : JSON.stringify(b.messages.at(-1)).includes('A strict reviewer') ? { calls: [['set_properties', { path: 'Lighting', properties: { ClockTime: 18 } }]] } : PLAN[n] || { text: PLAN.at(-1).text, calls: [] };
       res.writeHead(200, { 'content-type': 'text/event-stream' }); const ev = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
       ev({ type: 'message_start', message: { usage: { input_tokens: 1000, output_tokens: 1 } } }); let i = 0;

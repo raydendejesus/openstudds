@@ -40,9 +40,11 @@ const QUICK = [
 const shuffle = (list) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 let ideas = shuffle(IDEAS).slice(0, 3);
 const stepList = (actions, now) => h('ul', { className: 'steps' }, actions.map((a) => h('li', { className: a.ok ? '' : 'bad' }, a.text)), now && h('li', { className: 'now' }, now));
+// A message keeps the names of its pictures; one just sent still has the pictures themselves.
+const pictures = (names, what) => names?.length ? h('span', { className: 'pics' }, names.map((n, i) => { const src = n.startsWith('data:') ? n : `/api/photos/${n}`; return h('a', { href: src, target: '_blank', rel: 'noopener', title: 'Open full size' }, h('img', { src, alt: `${what} ${i + 1}`, loading: 'lazy' })); })) : null;
 function message(m) {
-  if (m.role === 'user') return h('div', { className: 'msg user' }, m.text);
-  return h('div', { className: 'msg ' + (m.kind || '') }, m.actions?.length ? h('details', { className: 'steps-wrap' }, h('summary', {}, `${m.actions.length} step${m.actions.length === 1 ? '' : 's'}`), stepList(m.actions)) : null, m.text, m.report ? reportCard(m.report) : null);
+  if (m.role === 'user') return h('div', { className: 'msg user' }, pictures(m.photos, 'Your photo'), m.text);
+  return h('div', { className: 'msg ' + (m.kind || '') }, m.actions?.length ? h('details', { className: 'steps-wrap' }, h('summary', {}, `${m.actions.length} step${m.actions.length === 1 ? '' : 's'}`), stepList(m.actions)) : null, m.text, m.seen?.length ? h('details', { className: 'steps-wrap' }, h('summary', {}, 'Photos it took'), pictures(m.seen, 'Photo the AI took')) : null, m.report ? reportCard(m.report) : null);
 }
 const MARKS = { done: 'Done', partly: 'Partly', missing: 'Missing' };
 function reportCard(r) {
@@ -74,7 +76,8 @@ const compact = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + 'M' : n > 999 ? Math.ro
 function drawChrome() {
   const busy = Boolean(live), bad = game?.problems.filter((p) => p.level !== 'note') || [];
   $('#gameName').textContent = game?.name || 'OpenStudds'; document.title = game ? `${game.name} – OpenStudds` : 'OpenStudds';
-  $('#sendBtn').hidden = busy; $('#stopBtn').hidden = !busy; $('#prompt').disabled = busy;
+  $('#sendBtn').hidden = busy; $('#stopBtn').hidden = !busy; $('#addPhoto').disabled = busy; $('#addView').disabled = busy; $('#addView').hidden = !world;
+  $('#prompt').placeholder = busy ? 'Type "stop" to stop this job' : 'Describe your game or a change';
   $('#undoBtn').disabled = busy || !game?.canUndo; $('#redoBtn').disabled = busy || !game?.canRedo;
   const quick = $('#quick'); quick.hidden = busy || !game?.chat.length || !settings.ai.ready; $('#publishBtn').disabled = busy; $('#fileBtn').href = game ? `/api/games/${game.id}/file` : '#'; $('#fileBtn').setAttribute('aria-disabled', busy || !game);
   const u = game?.usage; $('#meter').textContent = u?.input ? `${compact(u.input + u.output)} tokens used` : ''; $('#meter').title = u?.input ? `${u.input.toLocaleString()} read, ${u.output.toLocaleString()} written. Your AI service bills these to your key.` : '';
@@ -86,7 +89,7 @@ function drawGame(fresh) {
   drawScripts(); drawChat(); drawChrome();
 }
 $('#quick').replaceChildren(...QUICK.map(([label, text]) => h('button', { type: 'button', onclick: () => { $('#prompt').value = text; $('#composer').requestSubmit(); } }, label)));
-async function openGame(id) { closeStream(); live = null; script = null; dirty = false; game = await api('GET', `/games/${id}`); remember.set(id); drawGame(true); if (game.building) follow(); }
+async function openGame(id) { attached = []; drawAttached(); closeStream(); live = null; script = null; dirty = false; game = await api('GET', `/games/${id}`); remember.set(id); drawGame(true); if (game.building) follow(); }
 function closeStream() { stream?.close(); stream = null; }
 let pulling = null;
 function pull(fresh = false) { const id = game.id; return pulling ??= api('GET', `/games/${id}`).then((g) => { if (game.id === id) { game = g; drawGame(fresh); } }).catch(() => {}).finally(() => { pulling = null; }); }
@@ -105,11 +108,43 @@ function follow() {
     else if (e.type === 'done') { closeStream(); await pulling; live = null; await pull(); drawChat(); drawChrome(); if (!$('#prompt').closest('[hidden]')) $('#prompt').focus({ preventScroll: true }); }
   };
 }
+// ---------- photos ----------
+const MOST_PHOTOS = 4;
+let attached = []; // pictures waiting to be sent, as data URLs
+function drawAttached() {
+  const box = $('#attached'); box.hidden = !attached.length;
+  box.replaceChildren(...attached.map((src, i) => h('span', { className: 'thumb' }, h('img', { src, alt: `Photo ${i + 1} to send` }), h('button', { type: 'button', 'aria-label': `Remove photo ${i + 1}`, onclick: () => { attached.splice(i, 1); drawAttached(); } }, '×'))));
+}
+// Shrinks a picture before it is sent. Redrawing it also drops hidden details such as where it was taken.
+async function shrink(blob) {
+  let image; try { image = await createImageBitmap(blob); } catch { throw new Error('That picture could not be opened.'); }
+  const k = Math.min(1, 1568 / Math.max(image.width, image.height)), c = h('canvas', { width: Math.max(1, Math.round(image.width * k)), height: Math.max(1, Math.round(image.height * k)) }), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(image, 0, 0, c.width, c.height); image.close();
+  return c.toDataURL('image/jpeg', .85);
+}
+async function addPhotos(files) {
+  if (live) return toast('Wait for this job to finish before adding photos.');
+  for (const file of files) {
+    if (attached.length >= MOST_PHOTOS) return toast(`Up to ${MOST_PHOTOS} photos at a time.`);
+    const src = await shrink(file); attached.push(src); drawAttached();
+  }
+}
+$('#addPhoto').addEventListener('click', () => $('#photoFile').click());
+$('#photoFile').addEventListener('change', attempt(async (e) => { const files = [...e.target.files]; e.target.value = ''; await addPhotos(files); }));
+$('#addView').addEventListener('click', attempt(async () => { if (!world) return; const blob = await new Promise((ok) => world.photo(ok)); if (blob) await addPhotos([blob]); }));
+$('#prompt').addEventListener('paste', attempt(async (e) => { const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/')); if (files.length) { e.preventDefault(); await addPhotos(files); } }));
+// Dropping a picture anywhere adds it, instead of the browser leaving the page to show it.
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+addEventListener('drop', attempt(async (e) => { const files = [...(e.dataTransfer?.files || [])]; if (!files.length) return; e.preventDefault(); if (!$('#dialog').open) await addPhotos(files.filter((f) => f.type.startsWith('image/'))); }));
+
 $('#composer').addEventListener('submit', attempt(async (ev) => {
-  ev.preventDefault(); const box = $('#prompt'), text = box.value.trim(); if (!text) return box.focus();
+  ev.preventDefault(); const box = $('#prompt'), text = box.value.trim(), photos = live ? [] : attached.slice(); if (!text && !photos.length) return box.focus();
   if (!settings.ai.ready) return aiDialog();
   if (!game) { game = await api('POST', '/games', {}); remember.set(game.id); if (world) world.show(game.parts, game.lighting, true); }
-  await api('POST', `/games/${game.id}/build`, { text, review: $('#improve').checked }); box.value = ''; game.chat.push({ role: 'user', text }); follow();
+  const r = await api('POST', `/games/${game.id}/build`, { text, review: $('#improve').checked, photos: photos.map((p) => ({ data: p.slice(p.indexOf(',') + 1) })) });
+  if (!r.keep) box.value = '';
+  if (r.stopped) { if (live) { live.doing = 'Stopping'; drawChat(); } else await pull(); return; }
+  attached = []; drawAttached(); game.chat.push({ role: 'user', text, photos }); follow();
 }));
 try { $('#improve').checked = localStorage.getItem('improve') !== 'off'; } catch { /* fine */ }
 $('#improve').addEventListener('change', (e) => { try { localStorage.setItem('improve', e.target.checked ? 'on' : 'off'); } catch { /* fine */ } });
