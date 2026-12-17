@@ -16,6 +16,7 @@ import { popularGames } from './lib/compare.js';
 import { shopItems, setShop, missingRewards } from './lib/shop.js';
 import { readPhotos, savePhoto, loadPhotos, photoFile, forgetPhotos, TYPE_OF } from './lib/photos.js';
 import { isStop } from './lib/stop.js';
+import { remember, markSeen } from './lib/removed.js';
 
 const PORT = Number(process.env.PORT) || 4747;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -36,15 +37,25 @@ const idle = (id) => { if (jobs.get(id)?.running) throw new HttpError(409, 'Wait
 const aiStatus = () => { const a = getSettings().ai; return { provider: a.provider || null, model: a.model || null, url: a.url || null, hasKey: Boolean(a.key), ready: Boolean(a.provider && a.model) }; };
 const settingsView = () => ({ ai: aiStatus(), maxSteps: getSettings().maxSteps, rounds: getSettings().rounds, roblox: { ...roblox.status(), redirect: REDIRECT, defaultScopes: roblox.DEFAULT_SCOPES }, providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyPage: p.keyPage })), home: HOME });
 const gameCard = (g) => ({ id: g.id, name: g.name, updated: g.updated, parts: Object.values(g.tree).filter((t) => isA(t.class, 'BasePart')).length });
+// The nearest Model a part belongs to, so that a whole car can be picked rather than one of its pieces.
+const modelOf = (tree, path) => { for (let at = path; at.lastIndexOf('/') > 0;) { at = at.slice(0, at.lastIndexOf('/')); if (tree[at]?.class === 'Model') return at; } return undefined; };
 const gameView = (g) => ({
   id: g.id, name: g.name, summary: g.summary, chat: g.chat, usage: g.usage, placeId: g.placeId, canUndo: g.undo.length > 0, canRedo: Boolean(g.redo?.length), problems: checkGame(g), building: Boolean(jobs.get(g.id)?.running),
-  parts: Object.entries(g.tree).filter(([p, t]) => p.startsWith('Workspace/') && isA(t.class, 'BasePart')).map(([p, t]) => ({ id: p, c: t.class, s: t.props.Shape, p: t.props.Position || [0, 0, 0], r: t.props.Orientation, z: t.props.Size || [4, 1, 2], k: t.props.Color || '#A3A2A5', m: t.props.Material || 'Plastic', t: t.props.Transparency || 0 })),
+  parts: Object.entries(g.tree).filter(([p, t]) => p.startsWith('Workspace/') && isA(t.class, 'BasePart')).map(([p, t]) => ({ id: p, g: modelOf(g.tree, p), c: t.class, s: t.props.Shape, p: t.props.Position || [0, 0, 0], r: t.props.Orientation, z: t.props.Size || [4, 1, 2], k: t.props.Color || '#A3A2A5', m: t.props.Material || 'Plastic', t: t.props.Transparency || 0 })),
   scripts: Object.entries(g.tree).filter(([, t]) => t.source !== undefined).map(([p, t]) => ({ path: p, type: t.class, source: t.source })),
   lighting: g.tree.Lighting?.props || {},
 });
 
+// Deletes something by hand, keeping it undoable and telling the AI about it.
+function removeByHand(g, path) {
+  snapshot(g); const item = remember(g, path); runAction(g, 'delete', { path });
+  const label = `${path.split('/').at(-1)}${item.parts > 1 ? ` (${item.parts} parts)` : ''}`, last = g.chat.at(-1);
+  if (last?.kind === 'edit') { last.items = [...last.items, label].slice(-12); last.text = `You deleted ${last.items.join(', ')}.`; }
+  else g.chat.push({ role: 'app', kind: 'edit', items: [label], text: `You deleted ${label}.`, at: Date.now() });
+}
+
 // Photos still being talked about: the last ones sent within what the AI can see of the chat.
-const recentPhotos = (chat) => chat.slice(-8).findLast((m) => m.role === 'user' && m.photos?.length)?.photos || [];
+const recentPhotos = (chat) => chat.filter((m) => m.kind !== 'edit').slice(-8).findLast((m) => m.role === 'user' && m.photos?.length)?.photos || [];
 
 function startBuild(g, request, review, photos = []) {
   const ai = getSettings().ai; if (!ai.provider || !ai.model) throw new HttpError(400, 'Add an AI key first.');
@@ -57,7 +68,7 @@ function startBuild(g, request, review, photos = []) {
   const actions = [], seen = [];
   // Keeps the last few photos the AI took, so the person can see what it saw.
   const onPhoto = (png) => { seen.push(savePhoto({ ext: 'png', bytes: Buffer.from(png, 'base64') })); };
-  const finish = (text, kind, report) => { g.chat.push({ role: 'app', text, kind, actions, report, seen: seen.length ? seen.slice(-3) : undefined, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
+  const finish = (text, kind, report) => { markSeen(g); g.chat.push({ role: 'app', text, kind, actions, report, seen: seen.length ? seen.slice(-3) : undefined, at: Date.now() }); saveGame(g); job.running = false; emit({ type: 'done', kind, text }); for (const l of job.listeners) l(null); };
   build({ project: g, request, photos: loadPhotos(attached.length ? attached : earlier), earlier: earlier.length > 0, onPhoto, ai: { ...ai }, maxSteps: getSettings().maxSteps, rounds: review ? getSettings().rounds : 0, signal: job.abort.signal, save: () => saveGame(g), emit: (e) => { if (e.type === 'action') actions.push({ text: e.text, ok: e.ok }); emit(e); } })
     .then((r) => finish(r.text, r.finished ? 'ok' : 'limit', r.report))
     .catch((e) => { if (job.abort.signal.aborted) return finish('Stopped. Everything built so far is kept.', 'stopped'); if (!(e instanceof AIError)) console.error(e); finish(e instanceof AIError ? e.message : 'Something went wrong while building. Try again.', 'error'); });
@@ -147,7 +158,12 @@ const routes = [
   ['DELETE', '/api/games/:id/script', ([id], b) => {
     idle(id); const g = game(id), path = String(b.path || '');
     if (!Object.hasOwn(g.tree, path) || g.tree[path].source === undefined) throw new HttpError(404, 'That script no longer exists.');
-    snapshot(g); runAction(g, 'delete', { path }); saveGame(g); return gameView(g);
+    removeByHand(g, path); saveGame(g); return gameView(g);
+  }],
+  ['POST', '/api/games/:id/delete', ([id], b) => {
+    idle(id); const g = game(id), path = String(b.path || '');
+    if (!path.startsWith('Workspace/') || !Object.hasOwn(g.tree, path)) throw new HttpError(404, 'That is no longer there.');
+    removeByHand(g, path); saveGame(g); return gameView(g);
   }],
   ['POST', '/api/games/:id/publish', async ([id], b) => {
     idle(id); const g = game(id);

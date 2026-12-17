@@ -12,6 +12,7 @@ import { startMock, SCRIPT_GOOD } from './mock.js';
 import { playTest, review } from '../lib/playtest.js';
 import { isStop } from '../lib/stop.js';
 import { renderPhoto } from '../lib/render.js';
+import { remember, removedNote, markSeen } from '../lib/removed.js';
 import { setShop, shopItems, missingRewards } from '../lib/shop.js';
 
 test('script checker accepts good Luau', () => {
@@ -266,5 +267,29 @@ test('photos reach the AI, it takes its own, and "stop this job" stops the job',
     assert.equal((await send({ text: 'stop' })).body.wasRunning, false); assert.equal(mock.log.filter((l) => l.body).length, asked);
 
     await a.call('DELETE', `/games/${g.id}`); assert.deepEqual(fs.readdirSync(path.join(a.home, 'photos')), []);
+  } finally { a.stop(); mock.close(); }
+});
+
+test('things deleted by hand are reported to the AI until they come back', async () => {
+  const g = newProject(); assert.equal(removedNote(g), '');
+  const lot = structuredClone(g.tree['Workspace/Lot']);
+  remember(g, 'Workspace/Lot'); runAction(g, 'delete', { path: 'Workspace/Lot' });
+  assert.match(removedNote(g), /Workspace\/Lot \(Part, was at \[0,0,0\].*since your last turn/s);
+  markSeen(g); assert.ok(!removedNote(g).includes('since your last turn'));
+  g.tree['Workspace/Lot'] = lot; assert.equal(removedNote(g), '', 'undo or a rebuild takes it off the list');
+
+  const mock = await startMock(), a = await app({ OPENSTUDDS_ANTHROPIC_URL: mock.url, OPENSTUDDS_ROBLOX_URL: mock.url });
+  try {
+    await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5' });
+    const id = (await a.call('POST', '/games', {})).body.id;
+    assert.equal((await a.call('POST', `/games/${id}/delete`, { path: 'Workspace/Nothing' })).status, 404);
+    assert.equal((await a.call('POST', `/games/${id}/delete`, { path: 'Lighting' })).status, 404);
+    await a.call('POST', `/games/${id}/delete`, { path: 'Workspace/Lot' });
+    const v = (await a.call('POST', `/games/${id}/delete`, { path: 'Workspace/Spawn' })).body;
+    assert.equal(v.parts.length, 0); assert.deepEqual(v.chat.map((m) => m.text), ['You deleted Lot, Spawn.']); assert.ok(v.canUndo);
+    await a.buildGame(id, 'lighthouse');
+    const first = mock.log.find((l) => l.body).body.messages[0].content[0].text;
+    assert.ok(first.includes('deleted these by hand') && first.includes('- Workspace/Lot (Part') && first.includes('- Workspace/Spawn'), first);
+    assert.ok(mock.log.some((l) => l.body?.tools?.[0]?.name === 'rate_game' && JSON.stringify(l.body.messages[0]).includes('deleted these by hand')), 'the reviewer knows too');
   } finally { a.stop(); mock.close(); }
 });

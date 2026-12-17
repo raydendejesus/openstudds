@@ -83,9 +83,35 @@ function drawChrome() {
   const u = game?.usage; $('#meter').textContent = u?.input ? `${compact(u.input + u.output)} tokens used` : ''; $('#meter').title = u?.input ? `${u.input.toLocaleString()} read, ${u.output.toLocaleString()} written. Your AI service bills these to your key.` : '';
   const pb = $('#problemsBtn'); pb.hidden = busy || !bad.length; pb.textContent = `${bad.length} thing${bad.length === 1 ? '' : 's'} to fix`;
 }
+// ---------- picking and deleting ----------
+const WHOLE_UP_TO = 300; // a model this small is picked as one thing; a bigger one is picked piece by piece
+let picked = null; // the path that is selected in the 3D view
+const nameOf = (path) => path.split('/').at(-1);
+function select(path, part) {
+  const box = $('#picked'); picked = path; box.hidden = !path; if (!path) return world?.mark(null);
+  const inside = game.parts.filter((p) => p.id === path || p.id.startsWith(path + '/')), model = part?.g, size = model ? game.parts.filter((p) => p.id.startsWith(model + '/')).length : 0;
+  world.mark(inside);
+  const about = path === part?.id ? `${part.m}, ${part.z.map((n) => +n.toFixed(1)).join(' × ')} studs` : `${inside.length} parts`;
+  const link = (text, fn) => h('button', { type: 'button', className: 'link', onclick: fn }, text);
+  box.replaceChildren(h('b', {}, nameOf(path)), about,
+    h('span', { className: 'picked-acts' },
+      h('button', { type: 'button', className: 'secondary danger', title: 'Delete key', disabled: Boolean(live), onclick: () => removePicked() }, 'Delete'),
+      model && path === model ? link('Just this piece', () => select(part.id, part)) : model ? link(`All of ${nameOf(model)} (${size} parts)`, () => select(model, part)) : null,
+      link('Ask the AI to change this', () => { const box = $('#prompt'); box.value = `Change ${path}: `; pane('chat'); box.focus(); })));
+}
+const picking = (part) => { if (!part) return select(null); const whole = part.g && game.parts.filter((p) => p.id.startsWith(part.g + '/')).length <= WHOLE_UP_TO; select(whole ? part.g : part.id, part); };
+const removePicked = attempt(async () => {
+  const path = picked; if (!path || !game) return; if (live) return toast('Wait for this job to finish, or type "stop", then delete.');
+  picked = null; game = await api('POST', `/games/${game.id}/delete`, { path }); drawGame(false); toast(`Deleted ${nameOf(path)}. Undo brings it back.`);
+});
+document.addEventListener('keydown', (e) => {
+  if (!['Delete', 'Backspace'].includes(e.key) || !picked || e.repeat || $('#dialog').open || !$('#scripts').hidden || $('#picked').hidden || e.target.closest('input, textarea, select')) return;
+  e.preventDefault(); removePicked();
+});
+
 function drawGame(fresh) {
   if (world) world.show(game.parts, game.lighting, fresh);
-  if (fresh) $('#picked').hidden = true;
+  picked = null; $('#picked').hidden = true; // the view was rebuilt, so nothing is selected any more
   drawScripts(); drawChat(); drawChrome();
 }
 $('#quick').replaceChildren(...QUICK.map(([label, text]) => h('button', { type: 'button', onclick: () => { $('#prompt').value = text; $('#composer').requestSubmit(); } }, label)));
@@ -394,7 +420,7 @@ async function boot() {
   settings = await api('GET', '/settings'); const list = await api('GET', '/games'), last = remember.get(), id = list.find((g) => g.id === last)?.id || list[0]?.id;
   if (id) await openGame(id); else { const g = await api('POST', '/games', {}); await openGame(g.id); }
 }
-try { const { World } = await import('./scene.js'); world = new World($('#world'), (p) => { const b = $('#picked'); b.hidden = !p; if (p) b.replaceChildren(h('b', {}, p.id.split('/').at(-1)), `${p.m}, ${p.z.map((n) => +n.toFixed(1)).join(' × ')} studs`, h('button', { className: 'link ask', onclick: () => { const box = $('#prompt'); box.value = `Change ${p.id}: `; pane('chat'); box.focus(); } }, 'Ask the AI to change this')); }); } catch (e) { console.warn(e); $('#nogl').hidden = false; }
+try { const { World } = await import('./scene.js'); world = new World($('#world'), picking); } catch (e) { console.warn(e); $('#nogl').hidden = false; }
 pane('chat');
 try {
   await boot(); const q = new URLSearchParams(location.search).get('roblox');

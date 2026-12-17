@@ -70,11 +70,22 @@ export class World {
   top() { this.aim(new THREE.Vector3(0, 1.75, .001)); }
   spin() { this.controls.autoRotate = !this.controls.autoRotate; this.controls.autoRotateSpeed = 1.2; this.draw(); return this.controls.autoRotate; }
   photo(done) { this.renderer.render(this.scene, this.camera); this.canvas.toBlob(done, 'image/png'); }
+  // Outlines one part, or draws one box around several.
   mark(p) {
     if (this.outline) { this.scene.remove(this.outline); this.outline.geometry.dispose(); this.outline.material.dispose(); this.outline = null; }
-    if (p) {
-      this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...p.z.map((n) => n + .15))), new THREE.LineBasicMaterial({ color: '#ff3d7f' }));
-      this.outline.position.set(...p.p); this.outline.rotation.set(...(p.r || [0, 0, 0]).map(THREE.MathUtils.degToRad), 'YXZ'); this.scene.add(this.outline);
+    const list = [p || []].flat();
+    if (list.length) {
+      let size = list[0].z, spot = list[0].p, turn = list[0].r || [0, 0, 0];
+      if (list.length > 1) {
+        const box = new THREE.Box3();
+        for (const q of list) {
+          const m = new THREE.Matrix4().compose(new THREE.Vector3(...q.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(q.r || [0, 0, 0]).map(THREE.MathUtils.degToRad), 'YXZ')), new THREE.Vector3(...q.z));
+          box.union(new THREE.Box3(new THREE.Vector3(-.5, -.5, -.5), new THREE.Vector3(.5, .5, .5)).applyMatrix4(m));
+        }
+        size = box.getSize(new THREE.Vector3()).toArray(); spot = box.getCenter(new THREE.Vector3()).toArray(); turn = [0, 0, 0];
+      }
+      this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...size.map((n) => n + .15))), new THREE.LineBasicMaterial({ color: '#ff3d7f' }));
+      this.outline.position.set(...spot); this.outline.rotation.set(...turn.map(THREE.MathUtils.degToRad), 'YXZ'); this.scene.add(this.outline);
     }
     this.draw();
   }
@@ -131,6 +142,6 @@ export class World {
   }
   pick(ev) {
     const b = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1), this.camera);
-    const hit = ray.intersectObjects(this.meshes)[0]; const part = hit ? hit.object.userData[hit.instanceId] : null; this.mark(part); this.onPick(part);
+    const hit = ray.intersectObjects(this.meshes)[0]; this.onPick(hit ? hit.object.userData[hit.instanceId] : null);
   }
 }

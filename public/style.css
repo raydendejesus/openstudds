@@ -41,7 +41,7 @@ button, a.secondary { cursor: pointer; }
 .msg.user { align-self: flex-end; max-width: 88%; background: var(--sky); padding: 10px 14px; border-radius: 14px 14px 3px 14px; }
 .msg.error, .msg.limit { border-left: 4px solid var(--brick); padding-left: 12px; }
 .msg.limit { border-color: var(--sun-deep); }
-.msg.note, .msg.stopped { color: var(--soft); }
+.msg.note, .msg.stopped, .msg.edit { color: var(--soft); }
 .steps { margin: 0 0 8px; padding: 0; list-style: none; color: var(--soft); font-size: 14px; white-space: normal; }
 .steps li { padding: 2px 0 2px 22px; position: relative; }
 .steps li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 10px; height: 10px; border-radius: 2px; background: #6DB069; }
@@ -85,6 +85,7 @@ a[aria-disabled=true] { pointer-events: none; }
 .chat-tab { display: none; }
 .picked, .problems, .nogl { position: absolute; bottom: 18px; left: 18px; background: var(--paper); border: 2px solid var(--ink); border-radius: 8px; padding: 8px 14px; font-size: 14px; max-width: min(420px, calc(100% - 36px)); z-index: 2; overflow-wrap: anywhere; }
 .picked b { font-weight: 600; display: block; }
+.picked-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; } .picked-acts .secondary { padding: 3px 12px; } .picked-acts .link { cursor: pointer; }
 .problems { left: auto; right: 18px; font-weight: 500; }
 .nogl { top: 45%; bottom: auto; left: 50%; transform: translateX(-50%); }
 
