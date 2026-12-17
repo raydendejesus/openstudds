@@ -50,6 +50,7 @@ function reportCard(r) {
   return h('div', { className: 'report' },
     h('div', { className: 'report-head' }, h('b', {}, `${r.score} / 10`), h('span', {}, r.reached ? `Matches popular games (about ${r.bar})` : `Not yet at popular games (about ${r.bar})`)),
     r.verdict && h('p', {}, r.verdict), path && h('p', { className: 'soft' }, path),
+    r.scope === 'focused' && h('p', { className: 'soft' }, `Only what changed was rechecked.${r.why ? ` ${r.why}` : ''}`),
     r.restored && h('p', { className: 'soft' }, 'A later try scored lower, so the best version was kept.'),
     !r.fresh && h('p', { className: 'soft' }, 'Changes were made after this rating.'),
     r.requirements.length ? h('details', { open: r.requirements.some((q) => q.result !== 'done') }, h('summary', {}, 'What you asked for and what you got'), h('ul', {}, r.requirements.map((q) => h('li', { className: q.result }, h('b', {}, `${MARKS[q.result]}: `), q.asked, q.note && h('small', {}, q.note))))) : null,

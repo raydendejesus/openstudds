@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'; import { once } from 'node:events';
 import { checkLuau } from '../lib/luau.js';
 import { newProject, runAction, outline } from '../lib/project.js';
 import { addModel, copyModel, triangle, earClip } from '../lib/model.js';
+import { changesBetween, lastReview } from '../lib/recheck.js';
 import { toRbxlx, rotationMatrix, attributesToBase64 } from '../lib/rbxlx.js';
 import { placeIdFrom } from '../lib/roblox.js';
 import { startMock, SCRIPT_GOOD } from './mock.js';
@@ -189,4 +190,31 @@ test('models are built, rebuilt, copied, recolored and summed up', () => {
   assert.ok(outline(g.tree, path).includes('Car/Wheel'), 'looking at a model lists its parts');
   assert.ok(toRbxlx(g).includes('<Item class="WedgePart"'));
   assert.throws(() => addModel(g, { path: 'Workspace/Lot', position: [0, 0, 0], pieces: car.pieces }), /already a Part/);
+});
+
+test('later changes are checked only as much as they need', async () => {
+  const mock = await startMock(), a = await app({ OPENSTUDDS_ANTHROPIC_URL: mock.url, OPENSTUDDS_ROBLOX_URL: mock.url });
+  try {
+    await a.call('POST', '/settings/ai', { provider: 'anthropic', key: 'good-key', model: 'claude-sonnet-5-5' });
+    const g = (await a.call('POST', '/games', {})).body;
+    const calls = (name) => mock.log.filter((l) => l.body?.tools?.[0]?.name === name);
+    await a.buildGame(g.id, 'lighthouse');
+    // First build: one full review without asking, then only a recheck of the fix.
+    assert.equal(calls('rate_game').length, 1); assert.equal(calls('decide_recheck').length, 1); assert.equal(calls('recheck_game').length, 1);
+    let card = (await a.call('GET', `/games/${g.id}`)).body.chat.at(-1).report;
+    assert.equal(card.scope, 'focused'); assert.deepEqual(card.scores, [5, 8]); assert.deepEqual(card.flaws, []); assert.ok(card.requirements.some((q) => q.asked === 'A warmer sky'));
+    const focused = JSON.stringify(calls('recheck_game')[0].body); assert.ok(focused.includes('changed Lighting') && !focused.includes('POPULAR COMPETITORS'));
+    // A tiny change is not reviewed at all.
+    await a.buildGame(g.id, 'tiny tweak');
+    const last = (await a.call('GET', `/games/${g.id}`)).body.chat.at(-1);
+    assert.equal(calls('rate_game').length, 1); assert.equal(calls('recheck_game').length, 1); assert.match(last.text, /No recheck needed: Only a color changed/); assert.equal(last.report, undefined);
+  } finally { a.stop(); mock.close(); }
+});
+test('changes are summed up, and undo makes an old review out of date', () => {
+  const g = newProject(), before = structuredClone(g.tree);
+  runAction(g, 'add_parts', { parent: 'Workspace/Map', parts: [{ name: 'Crate', position: [0, 2, 0], size: [2, 2, 2], color: '#885522', repeat: { count: [5, 1, 1], step: [3, 0, 0] } }] });
+  g.tree['Workspace/Lot'].props.Color = '#000000';
+  const c = changesBetween(before, g.tree); assert.match(c.summary, /added Workspace\/Map\/Crate \(Part, 5 objects\)/); assert.match(c.summary, /changed Workspace\/Lot \(Part\): Color/); assert.ok(c.map && !c.scripts.length);
+  assert.equal(changesBetween(g.tree, g.tree).count, 0);
+  const report = { requirements: [], flaws: [] }; assert.equal(lastReview([{ role: 'app', report }, { role: 'user', text: 'x' }]), report); assert.equal(lastReview([{ role: 'app', report }, { role: 'app', kind: 'note' }]), null);
 });
